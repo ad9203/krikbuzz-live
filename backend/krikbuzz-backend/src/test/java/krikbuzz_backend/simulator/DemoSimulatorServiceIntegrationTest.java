@@ -223,6 +223,75 @@ class DemoSimulatorServiceIntegrationTest {
     }
 
     @Test
+    void stopWaitsForInFlightTickPreventsPostStopWritesAndAllowsRestart() throws Exception {
+        CountDownLatch tickEntered = new CountDownLatch(1);
+        CountDownLatch allowTickToFinish = new CountDownLatch(1);
+        AtomicInteger executedTicks = new AtomicInteger(0);
+
+        simulatorService.setTickOverrideForTests(() -> {
+            int n = executedTicks.incrementAndGet();
+            if (n == 1) {
+                tickEntered.countDown();
+                try {
+                    if (!allowTickToFinish.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release blocked tick");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Blocked tick interrupted", ex);
+                }
+            }
+            // Perform a real DB write at the end of the in-flight tick
+            simulatorService.step();
+        });
+
+        assertTrue(simulatorService.start());
+        assertTrue(tickEntered.await(3, TimeUnit.SECONDS), "Active tick must enter execution");
+        assertTrue(simulatorService.isTickInProgress());
+
+        ExecutorService stopExecutor = Executors.newSingleThreadExecutor();
+        Future<Boolean> stopFuture = stopExecutor.submit(simulatorService::stop);
+
+        // Give stop() plenty of time; it MUST stay blocked while the active tick has not finished
+        assertThrows(TimeoutException.class, () -> stopFuture.get(300, TimeUnit.MILLISECONDS));
+        assertFalse(stopFuture.isDone(), "stop() must not return before in-flight tick completes");
+
+        // Release the in-flight tick so it finishes its DB write + commit
+        allowTickToFinish.countDown();
+
+        assertTrue(stopFuture.get(5, TimeUnit.SECONDS), "stop() should complete after active tick finishes");
+        stopExecutor.shutdownNow();
+
+        assertFalse(simulatorService.isRunning());
+        assertFalse(simulatorService.isTickInProgress());
+
+        // Immediately upon stop() returning, the in-flight ball & Match summary must already be committed & consistent
+        long seqAtStop = ballService.getLatestSeq("demo");
+        assertEquals(1L, seqAtStop);
+        Match atStop = matchRepository.findById("demo").orElseThrow();
+        Ball onlyBall = ballRepository.findByMatchIdOrderBySeqAsc("demo").get(0);
+        assertEquals(onlyBall.getTotalRuns(), atStop.getTotalRuns());
+        assertEquals(onlyBall.isLegalDelivery() ? 1 : 0, atStop.getLegalBalls());
+        assertEquals(onlyBall.isWicket() ? 1 : 0, atStop.getWickets());
+
+        // Verify NO additional balls are written after stop() returned (interval is 100ms)
+        Thread.sleep(300);
+        assertEquals(seqAtStop, ballService.getLatestSeq("demo"), "No balls may be created after stop()");
+        assertEquals(1, executedTicks.get());
+
+        // Verify restarting works cleanly and continues seq from 2
+        simulatorService.setTickOverrideForTests(null);
+        assertTrue(simulatorService.start());
+        long deadline = System.currentTimeMillis() + 3000;
+        while (ballService.getLatestSeq("demo") < 3 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25);
+        }
+        assertTrue(ballService.getLatestSeq("demo") >= 3, "Restarted simulator must continue generating balls");
+        assertTrue(simulatorService.stop());
+        assertFalse(simulatorService.isTickInProgress());
+    }
+
+    @Test
     void manualBallWritesConcurrentWithSimulatorStayConsistent() throws Exception {
         // Use a deterministic wide-only generator via createSimulatedBall indirectly?
         // Here start simulator stepping? Since normal/wicket balls can change overNumber,

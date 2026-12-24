@@ -28,6 +28,12 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Single-threaded lifecycle-safe scheduler for the always-live demo match.
  *
+ * Stop semantics:
+ * - stop() sets stopRequested=true, cancels future scheduled executions, and waits
+ *   until any currently executing tick finishes and commits before returning.
+ * - lifecycleLock serializes start()/stop() while tickMonitor coordinates only the
+ *   tickInProgress/stopRequested state, avoiding deadlocks.
+ *
  * Limitations:
  * - Single-instance in-memory scheduling guard (no Redis/distributed lock).
  * - Uses scheduleAtFixedRate on one thread so ticks never overlap; under DB outages
@@ -47,13 +53,21 @@ public class DemoSimulatorService {
     private final boolean enabled;
 
     private final ScheduledExecutorService executor;
+    private final Object lifecycleLock = new Object();
+    private final Object tickMonitor = new Object();
+
     private final AtomicReference<ScheduledFuture<?>> scheduledTask = new AtomicReference<>();
+    private final AtomicReference<Thread> simulatorThread = new AtomicReference<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong generatedCount = new AtomicLong(0);
     private final AtomicLong errorCount = new AtomicLong(0);
     private final AtomicReference<Instant> lastTickAt = new AtomicReference<>();
     private final AtomicReference<String> lastError = new AtomicReference<>();
     private final AtomicReference<Runnable> tickOverrideForTests = new AtomicReference<>();
+
+    // Guarded by tickMonitor
+    private boolean stopRequested = false;
+    private boolean tickInProgress = false;
 
     @Autowired
     public DemoSimulatorService(
@@ -74,6 +88,7 @@ public class DemoSimulatorService {
         this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "demo-match-simulator");
             t.setDaemon(true);
+            simulatorThread.set(t);
             return t;
         });
     }
@@ -91,39 +106,62 @@ public class DemoSimulatorService {
         return running.get() && future != null && !future.isCancelled() && !future.isDone();
     }
 
-    public synchronized boolean start() {
-        if (!enabled) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Simulator is disabled via configuration");
+    public boolean isTickInProgress() {
+        synchronized (tickMonitor) {
+            return tickInProgress;
         }
-        if (isRunning()) {
-            return false;
-        }
-        if (!matchRepository.existsById(demoMatchId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Demo match not found: " + demoMatchId);
-        }
-
-        ScheduledFuture<?> future = executor.scheduleAtFixedRate(
-                this::safeTick,
-                0L,
-                intervalMs,
-                TimeUnit.MILLISECONDS
-        );
-        scheduledTask.set(future);
-        running.set(true);
-        log.info("Demo match simulator started for match '{}' (interval={} ms, oversPerInnings={}).",
-                demoMatchId, intervalMs, oversPerInnings);
-        return true;
     }
 
-    public synchronized boolean stop() {
-        ScheduledFuture<?> future = scheduledTask.getAndSet(null);
-        boolean wasRunning = running.getAndSet(false);
-        if (future != null) {
-            future.cancel(false);
-            log.info("Demo match simulator stopped for match '{}'.", demoMatchId);
+    public boolean start() {
+        synchronized (lifecycleLock) {
+            if (!enabled) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Simulator is disabled via configuration");
+            }
+            if (isRunning()) {
+                return false;
+            }
+            if (!matchRepository.existsById(demoMatchId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Demo match not found: " + demoMatchId);
+            }
+
+            synchronized (tickMonitor) {
+                waitForActiveTickLocked();
+                stopRequested = false;
+            }
+
+            ScheduledFuture<?> future = executor.scheduleAtFixedRate(
+                    this::safeTick,
+                    0L,
+                    intervalMs,
+                    TimeUnit.MILLISECONDS
+            );
+            scheduledTask.set(future);
+            running.set(true);
+            log.info("Demo match simulator started for match '{}' (interval={} ms, oversPerInnings={}).",
+                    demoMatchId, intervalMs, oversPerInnings);
             return true;
         }
-        return wasRunning;
+    }
+
+    public boolean stop() {
+        synchronized (lifecycleLock) {
+            ScheduledFuture<?> future = scheduledTask.getAndSet(null);
+            boolean wasRunning = running.getAndSet(false);
+
+            synchronized (tickMonitor) {
+                stopRequested = true;
+                if (future != null) {
+                    future.cancel(false);
+                }
+                waitForActiveTickLocked();
+            }
+
+            if (future != null || wasRunning) {
+                log.info("Demo match simulator stopped cleanly for match '{}' (no tick in progress).", demoMatchId);
+                return true;
+            }
+            return false;
+        }
     }
 
     /**
@@ -154,6 +192,7 @@ public class DemoSimulatorService {
         status.put("action", action);
         status.put("enabled", enabled);
         status.put("running", matchId.equals(demoMatchId) && isRunning());
+        status.put("tickInProgress", matchId.equals(demoMatchId) && isTickInProgress());
         status.put("intervalMs", intervalMs);
         status.put("oversPerInnings", oversPerInnings);
         status.put("currentCycle", match.getCurrentCycle());
@@ -193,6 +232,13 @@ public class DemoSimulatorService {
     }
 
     private void safeTick() {
+        synchronized (tickMonitor) {
+            if (stopRequested) {
+                return;
+            }
+            tickInProgress = true;
+        }
+
         try {
             Runnable override = tickOverrideForTests.get();
             if (override != null) {
@@ -206,6 +252,28 @@ public class DemoSimulatorService {
             errorCount.incrementAndGet();
             lastError.set(ex.getMessage());
             log.warn("Demo simulator tick failed (scheduler remains active): {}", ex.getMessage());
+        } finally {
+            synchronized (tickMonitor) {
+                tickInProgress = false;
+                tickMonitor.notifyAll();
+            }
+        }
+    }
+
+    private void waitForActiveTickLocked() {
+        if (Thread.currentThread() == simulatorThread.get()) {
+            return;
+        }
+        boolean interrupted = false;
+        while (tickInProgress) {
+            try {
+                tickMonitor.wait();
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
