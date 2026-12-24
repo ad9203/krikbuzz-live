@@ -1151,3 +1151,45 @@
         grid-column: 1 / -1;
     }
 }
+
+/* Auth registration hardening helpers */
+.auth-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.field-error {
+    font-size: 0.74rem;
+    color: #fca5a5;
+}
+
+.password-checklist {
+    list-style: none;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #131c31;
+    border: 1px solid #24324f;
+}
+
+.pw-rule {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    color: #94a3b8;
+}
+
+.pw-rule-met {
+    color: #4ade80;
+}
+
+@media (min-width: 640px) {
+    .password-checklist {
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}

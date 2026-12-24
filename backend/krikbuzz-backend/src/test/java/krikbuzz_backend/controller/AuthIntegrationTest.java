@@ -255,6 +255,59 @@ class AuthIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void signupEnforcesEmailAndPasswordRulesWhilePreservingLegacyLogin() throws Exception {
+        // Reject malformed emails like user@gmail and user@company
+        for (String badEmail : new String[]{"user@gmail", "user@company", "user@example."}) {
+            mockMvc.perform(post("/api/auth/signup")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"StrongPassword1!","name":"Fan"}
+                                    """.formatted(badEmail)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("email")));
+        }
+
+        // Reject weak password with descriptive message
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"weak@proton.me","password":"onlylowercase","name":"Fan"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("uppercase")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("digit")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("special")));
+
+        // Accept custom college/company domains & Proton/Outlook/Yahoo without allowlist
+        for (String validEmail : new String[]{"fan@proton.me", "student@college.ac.in", "dev@my-company.io"}) {
+            mockMvc.perform(post("/api/auth/signup")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"StrongPassword1!","name":"Fan","role":"ADMIN"}
+                                    """.formatted(validEmail)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andExpect(jsonPath("$.user.role").value("FAN"));
+        }
+
+        // Existing legacy user with a simple password can still log in unchanged
+        userRepository.save(new User(
+                "legacy@example.com",
+                passwordEncoder.encode("simplepw"),
+                "Legacy Fan",
+                Role.FAN
+        ));
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"legacy@example.com","password":"simplepw"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.email").value("legacy@example.com"));
+    }
+
     private String extractToken(String json) {
         JsonNode node = objectMapper.readTree(json);
         return node.get("token").asString();
