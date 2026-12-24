@@ -256,6 +256,39 @@ class AuthIntegrationTest {
     }
 
     @Test
+    void signupEndpointRejectsCommonWeakPasswordsAndAcceptsStrongPassword() throws Exception {
+        for (String weakPassword : new String[]{
+                "password",
+                "Password",
+                "Password123",
+                "Password@",
+                "password123"
+        }) {
+            mockMvc.perform(post("/api/auth/signup")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"Test Fan","email":"testfan@gmail.com","password":"%s"}
+                                    """.formatted(weakPassword)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("password")));
+        }
+
+        assertFalse(userRepository.existsByEmail("testfan@gmail.com"),
+                "Weak password attempts must never create a user account");
+
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Test Fan","email":"testfan@gmail.com","password":"Krikbuzz@2026"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.email").value("testfan@gmail.com"))
+                .andExpect(jsonPath("$.user.role").value("FAN"));
+    }
+
+    @Test
     void signupEnforcesEmailAndPasswordRulesWhilePreservingLegacyLogin() throws Exception {
         // Reject malformed emails like user@gmail and user@company
         for (String badEmail : new String[]{"user@gmail", "user@company", "user@example."}) {
