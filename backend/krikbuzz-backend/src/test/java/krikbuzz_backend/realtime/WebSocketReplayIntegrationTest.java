@@ -142,6 +142,45 @@ class WebSocketReplayIntegrationTest {
     }
 
     @Test
+    void anonymousHandshakeSucceedsEvenWithOriginOrInvalidBearerWhileRestStaysProtected() throws Exception {
+        ballService.createBall("demo", new CreateBallRequest(1, 0, 1, 0, false, true, null, "Public ball"));
+
+        // 1. Anonymous WS handshake with browser Origin header succeeds
+        TestWsClient anonClient = new TestWsClient(objectMapper, null);
+        WebSocket anonWs = httpClient.newWebSocketBuilder()
+                .header("Origin", "http://localhost:5173")
+                .buildAsync(URI.create("ws://localhost:" + port + "/ws?matchId=demo&since=0"), anonClient)
+                .get(5, TimeUnit.SECONDS);
+        anonClient.ws = anonWs;
+        try {
+            assertTrue(anonClient.awaitCount(1, 5, TimeUnit.SECONDS));
+            assertEquals(List.of(1L), anonClient.receivedSeqs());
+        } finally {
+            anonClient.close();
+        }
+
+        // 2. WS handshake with an invalid Bearer header is skipped by JwtAuthenticationFilter and succeeds
+        TestWsClient badAuthWsClient = new TestWsClient(objectMapper, null);
+        WebSocket badAuthWs = httpClient.newWebSocketBuilder()
+                .header("Authorization", "Bearer invalid.stale.token")
+                .buildAsync(URI.create("ws://localhost:" + port + "/ws?matchId=demo&since=0"), badAuthWsClient)
+                .get(5, TimeUnit.SECONDS);
+        badAuthWsClient.ws = badAuthWs;
+        try {
+            assertTrue(badAuthWsClient.awaitCount(1, 5, TimeUnit.SECONDS));
+            assertEquals(List.of(1L), badAuthWsClient.receivedSeqs());
+        } finally {
+            badAuthWsClient.close();
+        }
+
+        // 3. Protected REST endpoints still require JWT (401 Unauthorized)
+        assertRestStatus("GET", "/api/auth/me", 401);
+        assertRestStatus("GET", "/api/admin/users", 401);
+        assertRestStatus("POST", "/api/matches/demo/simulate", 401);
+        assertRestStatus("POST", "/api/matches/demo/balls", 401);
+    }
+
+    @Test
     void rejectsInvalidQueryParamsAndUnknownMatch() throws Exception {
         assertClosesWithPolicy("/ws?matchId=missing&since=0");
         assertClosesWithPolicy("/ws?matchId=demo&since=-1");
@@ -212,6 +251,18 @@ class WebSocketReplayIntegrationTest {
                 c.close();
             }
         }
+    }
+
+    private void assertRestStatus(String method, String path, int expectedStatus) throws Exception {
+        var builder = java.net.http.HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        if ("POST".equals(method)) {
+            builder.header("Content-Type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}"));
+        } else {
+            builder.GET();
+        }
+        var response = httpClient.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(expectedStatus, response.statusCode(), method + " " + path + " should return " + expectedStatus);
     }
 
     private void assertClosesWithPolicy(String pathAndQuery) throws Exception {
