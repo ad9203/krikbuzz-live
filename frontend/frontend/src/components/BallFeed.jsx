@@ -42,6 +42,9 @@ export default function BallFeed({ annotatedBalls, newestSeq }) {
                                     <div className="ball-top-line">
                                         <span className="ball-outcome">{summaryText}</span>
                                         <span className="ball-tags">
+                                            {ball.commentarySource === "ai" && (
+                                                <span className="tag tag-ai" aria-label="AI generated commentary">AI</span>
+                                            )}
                                             {ball.extraLabel && ball.wicket && (
                                                 <span className="tag tag-extra">{ball.extraLabel}</span>
                                             )}

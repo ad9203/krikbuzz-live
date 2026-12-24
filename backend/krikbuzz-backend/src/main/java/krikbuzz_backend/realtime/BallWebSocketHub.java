@@ -110,6 +110,14 @@ public class BallWebSocketHub {
         broadcastControl(committedEvent.message().matchId(), committedEvent.message());
     }
 
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onCommentaryCommitted(CommentaryCommittedEvent committedEvent) {
+        if (committedEvent == null || committedEvent.message() == null) {
+            return;
+        }
+        broadcastControl(committedEvent.message().matchId(), committedEvent.message());
+    }
+
     private void broadcastControl(String matchId, Object message) {
         if (matchId == null || message == null) {
             return;

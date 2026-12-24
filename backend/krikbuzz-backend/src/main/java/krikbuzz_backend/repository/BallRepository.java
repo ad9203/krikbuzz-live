@@ -2,6 +2,7 @@
 package krikbuzz_backend.repository;
 
 import krikbuzz_backend.entity.Ball;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -49,4 +50,7 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
 
     // Find the latest event for a match
     Optional<Ball> findTopByMatchIdOrderBySeqDesc(String matchId);
+
+    // Bounded recent deliveries query for opt-in commentary recovery
+    List<Ball> findByMatchIdOrderBySeqDesc(String matchId, Pageable pageable);
 }

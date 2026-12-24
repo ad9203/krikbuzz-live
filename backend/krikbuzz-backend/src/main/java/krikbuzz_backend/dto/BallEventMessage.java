@@ -74,4 +74,27 @@ public record BallEventMessage(
     public static BallEventMessage fromReplayBall(Ball ball) {
         return fromBallAndMatch(ball, null);
     }
+
+    public static BallEventMessage fromReplayBallWithCommentary(Ball ball, String commentaryOverride) {
+        String commentary = (commentaryOverride != null && !commentaryOverride.isBlank())
+                ? commentaryOverride
+                : ball.getCommentary();
+        return new BallEventMessage(
+                "ball",
+                ball.getSeq(),
+                ball.getMatchId(),
+                ball.getCycle(),
+                ball.getInnings(),
+                ball.getOverNumber(),
+                ball.getBatterRuns(),
+                ball.getExtraRuns(),
+                ball.getTotalRuns(),
+                ball.isWicket(),
+                ball.isLegalDelivery(),
+                ball.getExtraType(),
+                commentary,
+                ball.getCreatedAt(),
+                null
+        );
+    }
 }

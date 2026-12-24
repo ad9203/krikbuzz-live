@@ -1287,3 +1287,11 @@
     font-size: 0.72rem;
     color: #94a3b8;
 }
+
+.tag-ai {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    font-size: 0.65rem;
+    letter-spacing: 0.04em;
+}

@@ -9,7 +9,8 @@ import { createMatchSocket } from "./services/matchSocket";
 import {
     CONNECTION_STATUS,
     annotateBallsWithOverPositions,
-    applyBallEvent
+    applyBallEvent,
+    applyCommentaryEvent
 } from "./utils/matchState";
 import { mergeChatMessage, normalizeChatHistory } from "./utils/chatState";
 import ConnectionBadge from "./components/ConnectionBadge";
@@ -53,7 +54,8 @@ export default function App() {
         match: null,
         balls: [],
         lastProcessedSeq: 0,
-        lastScoreboardSeq: 0
+        lastScoreboardSeq: 0,
+        pendingCommentaryBySeq: {}
     });
     const userRef = useRef(null);
     const socketRef = useRef(null);
@@ -171,7 +173,8 @@ export default function App() {
                         match: null,
                         balls: [],
                         lastProcessedSeq: 0,
-                        lastScoreboardSeq: 0
+                        lastScoreboardSeq: 0,
+                        pendingCommentaryBySeq: {}
                     };
                     setLoading(false);
                     return;
@@ -192,7 +195,8 @@ export default function App() {
                     match: initialMatch,
                     balls: loadedBalls,
                     lastProcessedSeq: latestSeq,
-                    lastScoreboardSeq: latestSeq
+                    lastScoreboardSeq: latestSeq,
+                    pendingCommentaryBySeq: {}
                 };
 
                 setSelectedMatchId(targetId);
@@ -312,6 +316,17 @@ export default function App() {
 
                 if (event?.type === "chat" && event.matchId === selectedMatchId) {
                     setChatMessages((prev) => mergeChatMessage(prev, event, selectedMatchId));
+                    return;
+                }
+
+                if (event?.type === "commentary" && event.matchId === selectedMatchId) {
+                    const commentaryResult = applyCommentaryEvent(stateRef.current, event, selectedMatchId);
+                    if (commentaryResult.applied) {
+                        stateRef.current = commentaryResult.state;
+                        if (!commentaryResult.buffered) {
+                            setBalls(commentaryResult.state.balls);
+                        }
+                    }
                     return;
                 }
 

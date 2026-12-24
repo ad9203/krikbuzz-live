@@ -134,11 +134,14 @@ export function annotateBallsWithOverPositions(balls) {
     });
 }
 
+export const MAX_PENDING_COMMENTARY = 50;
+
 /**
  * Applies an incoming WebSocket ball event to the current client state.
  * Guarantees:
  * - Only events for the active match with type === "ball" and seq > lastProcessedSeq are applied.
  * - Scoreboard is only updated when event.scoreboard is present and event.seq > lastScoreboardSeq.
+ * - Attaches any buffered AI commentary that arrived before this ball event.
  * - Returns accepted: false when duplicate/stale/irrelevant.
  */
 export function applyBallEvent(state, event, activeMatchId) {
@@ -152,7 +155,19 @@ export function applyBallEvent(state, event, activeMatchId) {
         return { accepted: false, needsScoreRefresh: false, state };
     }
 
-    const nextBalls = [...state.balls, event].sort((a, b) => a.seq - b.seq);
+    const pending = state.pendingCommentaryBySeq || {};
+    const bufferedCommentary = pending[event.seq];
+    const enrichedEvent = bufferedCommentary
+        ? { ...event, commentary: bufferedCommentary, commentarySource: "ai" }
+        : event;
+
+    let nextPending = pending;
+    if (bufferedCommentary) {
+        nextPending = { ...pending };
+        delete nextPending[event.seq];
+    }
+
+    const nextBalls = [...state.balls, enrichedEvent].sort((a, b) => a.seq - b.seq);
     const nextLastProcessedSeq = event.seq;
 
     let nextMatch = state.match;
@@ -184,7 +199,70 @@ export function applyBallEvent(state, event, activeMatchId) {
             match: nextMatch,
             balls: nextBalls,
             lastProcessedSeq: nextLastProcessedSeq,
-            lastScoreboardSeq: nextLastScoreboardSeq
+            lastScoreboardSeq: nextLastScoreboardSeq,
+            pendingCommentaryBySeq: nextPending
+        }
+    };
+}
+
+/**
+ * Applies an incoming type="commentary" event without altering scoreboard totals,
+ * lastProcessedSeq, lastScoreboardSeq, or ball ordering.
+ * Buffers a bounded number of events if commentary arrives before its matching ball.
+ */
+export function applyCommentaryEvent(state, event, activeMatchId) {
+    if (!event || event.type !== "commentary") {
+        return { applied: false, buffered: false, state };
+    }
+    if (event.matchId !== activeMatchId) {
+        return { applied: false, buffered: false, state };
+    }
+    if (!Number.isInteger(event.seq) || event.seq <= 0) {
+        return { applied: false, buffered: false, state };
+    }
+    const text = typeof event.commentary === "string" ? event.commentary.trim() : "";
+    if (!text) {
+        return { applied: false, buffered: false, state };
+    }
+
+    const idx = state.balls.findIndex((b) => b.seq === event.seq);
+    if (idx !== -1) {
+        const existing = state.balls[idx];
+        if (existing.commentarySource === "ai" && existing.commentary === text) {
+            return { applied: false, buffered: false, state };
+        }
+        const nextBalls = state.balls.slice();
+        nextBalls[idx] = { ...existing, commentary: text, commentarySource: "ai" };
+        return {
+            applied: true,
+            buffered: false,
+            state: {
+                ...state,
+                balls: nextBalls
+            }
+        };
+    }
+
+    const prevPending = state.pendingCommentaryBySeq || {};
+    if (prevPending[event.seq] === text) {
+        return { applied: false, buffered: false, state };
+    }
+    const nextPending = { ...prevPending, [event.seq]: text };
+    const keys = Object.keys(nextPending);
+    if (keys.length > MAX_PENDING_COMMENTARY) {
+        keys.sort((a, b) => Number(a) - Number(b));
+        while (keys.length > MAX_PENDING_COMMENTARY) {
+            const dropKey = keys.shift();
+            delete nextPending[dropKey];
+        }
+    }
+
+    return {
+        applied: true,
+        buffered: true,
+        state: {
+            ...state,
+            pendingCommentaryBySeq: nextPending
         }
     };
 }

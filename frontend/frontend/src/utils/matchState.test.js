@@ -7,6 +7,8 @@ import {
     getBallBadge,
     annotateBallsWithOverPositions,
     applyBallEvent,
+    applyCommentaryEvent,
+    MAX_PENDING_COMMENTARY,
     computeReconnectDelayMs
 } from "./matchState.js";
 
@@ -107,4 +109,104 @@ test("computeReconnectDelayMs uses capped exponential backoff", () => {
     assert.equal(computeReconnectDelayMs(3), 8000);
     assert.equal(computeReconnectDelayMs(4), 15000);
     assert.equal(computeReconnectDelayMs(10), 15000);
+});
+
+test("applyCommentaryEvent updates existing ball without altering scoreboard or seq", () => {
+    const initial = {
+        match: { id: "demo", totalRuns: 11, wickets: 1, legalBalls: 5, overs: "0.5", runRate: 13.2 },
+        balls: [
+            { seq: 4, commentary: "Static 4." },
+            { seq: 5, commentary: "Static 5." }
+        ],
+        lastProcessedSeq: 5,
+        lastScoreboardSeq: 5,
+        pendingCommentaryBySeq: {}
+    };
+
+    const res = applyCommentaryEvent(
+        initial,
+        { type: "commentary", matchId: "demo", seq: 5, commentary: "Four runs! India move to 11/1." },
+        "demo"
+    );
+    assert.equal(res.applied, true);
+    assert.equal(res.buffered, false);
+    assert.equal(res.state.balls[1].commentary, "Four runs! India move to 11/1.");
+    assert.equal(res.state.balls[1].commentarySource, "ai");
+    assert.deepEqual(res.state.balls.map((b) => b.seq), [4, 5]);
+    assert.equal(res.state.lastProcessedSeq, 5);
+    assert.equal(res.state.lastScoreboardSeq, 5);
+    assert.equal(res.state.match.totalRuns, 11);
+
+    // Duplicate commentary ignored
+    const dup = applyCommentaryEvent(
+        res.state,
+        { type: "commentary", matchId: "demo", seq: 5, commentary: "Four runs! India move to 11/1." },
+        "demo"
+    );
+    assert.equal(dup.applied, false);
+});
+
+test("applyCommentaryEvent buffers commentary arriving before ball and attaches it on ball arrival", () => {
+    const initial = {
+        match: { id: "demo", totalRuns: 0, wickets: 0, legalBalls: 0, overs: "0.0", runRate: 0 },
+        balls: [],
+        lastProcessedSeq: 0,
+        lastScoreboardSeq: 0,
+        pendingCommentaryBySeq: {}
+    };
+
+    const buffered = applyCommentaryEvent(
+        initial,
+        { type: "commentary", matchId: "demo", seq: 1, commentary: "Six! India open with 6/0." },
+        "demo"
+    );
+    assert.equal(buffered.applied, true);
+    assert.equal(buffered.buffered, true);
+    assert.equal(buffered.state.pendingCommentaryBySeq[1], "Six! India open with 6/0.");
+
+    const ballRes = applyBallEvent(
+        buffered.state,
+        {
+            type: "ball",
+            matchId: "demo",
+            seq: 1,
+            innings: 1,
+            overNumber: 0,
+            totalRuns: 6,
+            legalDelivery: true,
+            commentary: "Static six.",
+            scoreboard: { currentInnings: 1, totalRuns: 6, wickets: 0, legalBalls: 1, overs: "0.1", runRate: 36.0 }
+        },
+        "demo"
+    );
+    assert.equal(ballRes.accepted, true);
+    assert.equal(ballRes.state.balls[0].commentary, "Six! India open with 6/0.");
+    assert.equal(ballRes.state.balls[0].commentarySource, "ai");
+    assert.equal(ballRes.state.pendingCommentaryBySeq[1], undefined);
+});
+
+test("applyCommentaryEvent ignores wrong match, invalid seq, blank text, and bounds buffer", () => {
+    let state = {
+        match: null,
+        balls: [],
+        lastProcessedSeq: 0,
+        lastScoreboardSeq: 0,
+        pendingCommentaryBySeq: {}
+    };
+
+    assert.equal(applyCommentaryEvent(state, { type: "commentary", matchId: "other", seq: 1, commentary: "Hi" }, "demo").applied, false);
+    assert.equal(applyCommentaryEvent(state, { type: "commentary", matchId: "demo", seq: 0, commentary: "Hi" }, "demo").applied, false);
+    assert.equal(applyCommentaryEvent(state, { type: "commentary", matchId: "demo", seq: -2, commentary: "Hi" }, "demo").applied, false);
+    assert.equal(applyCommentaryEvent(state, { type: "commentary", matchId: "demo", seq: 1, commentary: "   " }, "demo").applied, false);
+
+    for (let i = 1; i <= MAX_PENDING_COMMENTARY + 5; i++) {
+        state = applyCommentaryEvent(
+            state,
+            { type: "commentary", matchId: "demo", seq: i, commentary: `Line ${i}` },
+            "demo"
+        ).state;
+    }
+    assert.equal(Object.keys(state.pendingCommentaryBySeq).length, MAX_PENDING_COMMENTARY);
+    assert.equal(state.pendingCommentaryBySeq[1], undefined);
+    assert.equal(state.pendingCommentaryBySeq[MAX_PENDING_COMMENTARY + 5], `Line ${MAX_PENDING_COMMENTARY + 5}`);
 });

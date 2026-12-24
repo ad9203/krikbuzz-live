@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 @Service
@@ -25,6 +26,7 @@ public class BallService {
     private final BallRepository ballRepository;
     private final MatchRepository matchRepository;
     private final PredictionService predictionService;
+    private final BallCommentaryPersistenceService commentaryPersistenceService;
     private final ApplicationEventPublisher eventPublisher;
     private final int oversPerInnings;
 
@@ -32,11 +34,13 @@ public class BallService {
             BallRepository ballRepository,
             MatchRepository matchRepository,
             PredictionService predictionService,
+            BallCommentaryPersistenceService commentaryPersistenceService,
             ApplicationEventPublisher eventPublisher,
             @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings) {
         this.ballRepository = ballRepository;
         this.matchRepository = matchRepository;
         this.predictionService = predictionService;
+        this.commentaryPersistenceService = commentaryPersistenceService;
         this.eventPublisher = eventPublisher;
         this.oversPerInnings = Math.max(1, oversPerInnings);
     }
@@ -57,10 +61,13 @@ public class BallService {
             );
         }
 
-        List<BallResponse> responses = ballRepository
-                .findByMatchIdAndSeqGreaterThanOrderBySeqAsc(matchId, since)
-                .stream()
-                .map(BallService::toResponse)
+        List<Ball> balls = ballRepository.findByMatchIdAndSeqGreaterThanOrderBySeqAsc(matchId, since);
+        Map<Long, String> aiCommentary = commentaryPersistenceService.getCompletedCommentaryBySeq(
+                matchId,
+                balls.stream().map(Ball::getSeq).toList()
+        );
+        List<BallResponse> responses = balls.stream()
+                .map(ball -> toResponse(ball, aiCommentary.get(ball.getSeq())))
                 .toList();
 
         return new BallHistoryResponse(responses);
@@ -77,13 +84,20 @@ public class BallService {
     @Transactional(readOnly = true)
     public ReplaySnapshot getReplaySnapshot(String matchId, long since) {
         long snapshotSeq = getLatestSeq(matchId);
-        List<BallEventMessage> events = (snapshotSeq > since)
-                ? ballRepository
-                    .findByMatchIdAndSeqGreaterThanAndSeqLessThanEqualOrderBySeqAsc(matchId, since, snapshotSeq)
-                    .stream()
-                    .map(BallEventMessage::fromReplayBall)
-                    .toList()
-                : List.of();
+        List<BallEventMessage> events;
+        if (snapshotSeq > since) {
+            List<Ball> replayBalls = ballRepository
+                    .findByMatchIdAndSeqGreaterThanAndSeqLessThanEqualOrderBySeqAsc(matchId, since, snapshotSeq);
+            Map<Long, String> aiCommentary = commentaryPersistenceService.getCompletedCommentaryBySeq(
+                    matchId,
+                    replayBalls.stream().map(Ball::getSeq).toList()
+            );
+            events = replayBalls.stream()
+                    .map(ball -> BallEventMessage.fromReplayBallWithCommentary(ball, aiCommentary.get(ball.getSeq())))
+                    .toList();
+        } else {
+            events = List.of();
+        }
         return new ReplaySnapshot(snapshotSeq, events);
     }
 
@@ -241,6 +255,13 @@ public class BallService {
     }
 
     public static BallResponse toResponse(Ball ball) {
+        return toResponse(ball, null);
+    }
+
+    public static BallResponse toResponse(Ball ball, String commentaryOverride) {
+        String commentary = (commentaryOverride != null && !commentaryOverride.isBlank())
+                ? commentaryOverride
+                : ball.getCommentary();
         return new BallResponse(
                 ball.getSeq(),
                 ball.getInnings(),
@@ -251,7 +272,7 @@ public class BallService {
                 ball.isWicket(),
                 ball.isLegalDelivery(),
                 ball.getExtraType(),
-                ball.getCommentary(),
+                commentary,
                 ball.getCreatedAt()
         );
     }
