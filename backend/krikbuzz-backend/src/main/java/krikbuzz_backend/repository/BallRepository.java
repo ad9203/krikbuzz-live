@@ -18,6 +18,9 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
             Long seq
     );
 
+    // Retrieve all ball events for a match and innings in sequence order
+    List<Ball> findByMatchIdAndInningsOrderBySeqAsc(String matchId, Integer innings);
+
     // Find the latest event for a match
     Optional<Ball> findTopByMatchIdOrderBySeqDesc(String matchId);
 }

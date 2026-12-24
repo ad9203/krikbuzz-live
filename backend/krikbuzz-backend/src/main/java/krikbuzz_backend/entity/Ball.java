@@ -12,6 +12,12 @@ import java.time.LocalDateTime;
             name = "uk_match_seq",
             columnNames = {"match_id", "seq"}
         )
+    },
+    indexes = {
+        @Index(
+            name = "idx_balls_match_innings",
+            columnList = "match_id, innings"
+        )
     }
 )
 public class Ball {
@@ -22,6 +28,15 @@ public class Ball {
 
     @Column(name = "match_id", nullable = false, length = 50)
     private String matchId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+        name = "match_id",
+        insertable = false,
+        updatable = false,
+        foreignKey = @ForeignKey(name = "fk_balls_match")
+    )
+    private Match match;
 
     @Column(nullable = false)
     private Long seq;

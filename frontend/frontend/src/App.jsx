@@ -83,8 +83,8 @@ function App() {
                                 </div>
 
                                 <p className="overs">
-                                    Overs: {Math.floor(match.legalBalls / 6)}.
-                                    {match.legalBalls % 6}
+                                    Overs: {match.overs ?? `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`}
+                                    {typeof match.runRate === "number" ? ` • RR: ${match.runRate.toFixed(2)}` : ""}
                                 </p>
 
                             </div>

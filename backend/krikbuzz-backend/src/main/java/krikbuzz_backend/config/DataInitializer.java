@@ -1,8 +1,10 @@
 package krikbuzz_backend.config;
 
-import krikbuzz_backend.repository.MatchRepository;
 import krikbuzz_backend.entity.Match;
-
+import krikbuzz_backend.repository.MatchRepository;
+import krikbuzz_backend.service.MatchService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,30 +12,25 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class DataInitializer {
 
+    private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
+
     @Bean
     CommandLineRunner initializeMatches(
-            MatchRepository matchRepository) {
+            MatchRepository matchRepository,
+            MatchService matchService) {
 
         return args -> {
-
             if (!matchRepository.existsById("demo")) {
-
-                Match demoMatch = new Match(
-                    "demo",
-                    "India",
-                    "Australia"
-                );
-
+                Match demoMatch = new Match("demo", "India", "Australia");
                 matchRepository.save(demoMatch);
-
-                System.out.println(
-                    "Demo match created successfully!"
-                );
+                log.info("Demo match created successfully.");
             } else {
+                log.info("Demo match already exists.");
+            }
 
-                System.out.println(
-                    "Demo match already exists!"
-                );
+            int reconciled = matchService.reconcileAllMatches();
+            if (reconciled > 0) {
+                log.info("Reconciled summary counters for {} match(es) from persisted ball events.", reconciled);
             }
         };
     }
