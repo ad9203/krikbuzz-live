@@ -1,8 +1,14 @@
-
 import api from "./api";
 
-export const getAllMatches = async () => {
-    const response = await api.get("/matches");
+export const getAllMatches = async (signal) => {
+    const response = await api.get("/matches", { signal });
+    return response.data;
+};
 
+export const getBallsSince = async (matchId, since = 0, signal) => {
+    const response = await api.get(`/matches/${encodeURIComponent(matchId)}/balls`, {
+        params: { since },
+        signal
+    });
     return response.data;
 };
