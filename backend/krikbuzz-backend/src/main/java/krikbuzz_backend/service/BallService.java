@@ -9,6 +9,7 @@ import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.realtime.BallCommittedEvent;
 import krikbuzz_backend.repository.BallRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,15 +24,21 @@ public class BallService {
 
     private final BallRepository ballRepository;
     private final MatchRepository matchRepository;
+    private final PredictionService predictionService;
     private final ApplicationEventPublisher eventPublisher;
+    private final int oversPerInnings;
 
     public BallService(
             BallRepository ballRepository,
             MatchRepository matchRepository,
-            ApplicationEventPublisher eventPublisher) {
+            PredictionService predictionService,
+            ApplicationEventPublisher eventPublisher,
+            @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings) {
         this.ballRepository = ballRepository;
         this.matchRepository = matchRepository;
+        this.predictionService = predictionService;
         this.eventPublisher = eventPublisher;
+        this.oversPerInnings = Math.max(1, oversPerInnings);
     }
 
     @Transactional(readOnly = true)
@@ -206,12 +213,24 @@ public class BallService {
         Ball savedBall = ballRepository.save(ball);
 
         // Atomically update the match summary inside the same transaction
+        int newLegalBalls = currentLegalBalls + (outcome.legalDelivery() ? 1 : 0);
+        int newWickets = currentWickets + (outcome.wicket() ? 1 : 0);
         match.setCurrentCycle(currentCycle);
         match.setCurrentInnings(currentInnings);
         match.setTotalRuns(currentRuns + outcome.totalRuns());
-        match.setWickets(currentWickets + (outcome.wicket() ? 1 : 0));
-        match.setLegalBalls(currentLegalBalls + (outcome.legalDelivery() ? 1 : 0));
+        match.setWickets(newWickets);
+        match.setLegalBalls(newLegalBalls);
         Match savedMatch = matchRepository.save(match);
+
+        // Settle predictions atomically when an over completes or innings ends early.
+        boolean overCompleted = outcome.legalDelivery()
+                && newLegalBalls > 0
+                && (newLegalBalls % BallScoringRules.BALLS_PER_OVER == 0);
+        boolean inningsEnded = newWickets >= BallScoringRules.MAX_WICKETS_PER_INNINGS
+                || newLegalBalls >= oversPerInnings * BallScoringRules.BALLS_PER_OVER;
+        if (overCompleted || inningsEnded) {
+            predictionService.settleOver(match.getId(), currentCycle, currentInnings, request.overNumber());
+        }
 
         // Published strictly after transaction commit by BallWebSocketHub
         eventPublisher.publishEvent(new BallCommittedEvent(

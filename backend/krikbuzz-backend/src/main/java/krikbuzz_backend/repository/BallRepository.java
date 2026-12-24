@@ -31,6 +31,22 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
     // Retrieve all ball events for a match, cycle, and innings in sequence order
     List<Ball> findByMatchIdAndCycleAndInningsOrderBySeqAsc(String matchId, Integer cycle, Integer innings);
 
+    // Retrieve all deliveries for a specific over (including extras) for prediction settlement
+    List<Ball> findByMatchIdAndCycleAndInningsAndOverNumberOrderBySeqAsc(
+            String matchId,
+            Integer cycle,
+            Integer innings,
+            Integer overNumber
+    );
+
+    // Check if at least one delivery (legal or illegal) has started for an over
+    boolean existsByMatchIdAndCycleAndInningsAndOverNumber(
+            String matchId,
+            Integer cycle,
+            Integer innings,
+            Integer overNumber
+    );
+
     // Find the latest event for a match
     Optional<Ball> findTopByMatchIdOrderBySeqDesc(String matchId);
 }

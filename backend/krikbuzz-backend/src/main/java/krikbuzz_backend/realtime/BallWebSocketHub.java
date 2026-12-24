@@ -94,6 +94,22 @@ public class BallWebSocketHub {
         broadcast(committedEvent.event());
     }
 
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onPredictionSettled(PredictionSettledEvent settledEvent) {
+        if (settledEvent == null || settledEvent.message() == null) {
+            return;
+        }
+        var message = settledEvent.message();
+        Set<BallClientConnection> set = connectionsByMatch.get(message.matchId());
+        if (set == null || set.isEmpty()) {
+            return;
+        }
+        String json = serializeObject(message);
+        for (BallClientConnection connection : set) {
+            connection.sendControlMessage(json);
+        }
+    }
+
     public void broadcast(BallEventMessage event) {
         if (event == null || event.matchId() == null) {
             return;
@@ -108,10 +124,14 @@ public class BallWebSocketHub {
     }
 
     private String serialize(BallEventMessage event) {
+        return serializeObject(event);
+    }
+
+    private String serializeObject(Object value) {
         try {
-            return objectMapper.writeValueAsString(event);
+            return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize ball event", ex);
+            throw new IllegalStateException("Failed to serialize WebSocket event", ex);
         }
     }
 

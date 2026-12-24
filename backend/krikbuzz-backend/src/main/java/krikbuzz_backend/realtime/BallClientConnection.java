@@ -208,6 +208,39 @@ public class BallClientConnection {
         }
     }
 
+    /**
+     * Enqueues a non-ball JSON notification (e.g. prediction_update) on LIVE connections
+     * through the same single ordered writer without affecting seq/replay tracking.
+     */
+    public void sendControlMessage(String jsonPayload) {
+        if (jsonPayload == null || jsonPayload.isBlank()) {
+            return;
+        }
+        boolean overflow = false;
+        boolean scheduleDrain = false;
+
+        synchronized (lock) {
+            if (mode != Mode.LIVE) {
+                return;
+            }
+            if (outboundQueue.size() >= maxQueueSize) {
+                overflow = true;
+                markClosedLocked();
+            } else {
+                outboundQueue.addLast(jsonPayload);
+                scheduleDrain = startDrainIfIdleLocked();
+            }
+        }
+
+        if (overflow) {
+            handleSlowConsumer();
+            return;
+        }
+        if (scheduleDrain) {
+            submitDrain();
+        }
+    }
+
     public void close() {
         boolean transitioned;
         synchronized (lock) {

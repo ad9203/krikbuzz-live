@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, AlertTriangle, Radio } from "lucide-react";
 import { getAllMatches, getBallsSince } from "./services/matchService";
+import { getAuthToken } from "./services/api";
+import { getMe, logout as authLogout } from "./services/authService";
+import { getLeaderboard, getMyPredictions } from "./services/predictionService";
 import { createMatchSocket } from "./services/matchSocket";
 import {
     CONNECTION_STATUS,
@@ -10,6 +13,8 @@ import {
 import ConnectionBadge from "./components/ConnectionBadge";
 import ScoreboardCard from "./components/ScoreboardCard";
 import RecentBallsStrip from "./components/RecentBallsStrip";
+import PredictionsPanel from "./components/PredictionsPanel";
+import LeaderboardCard from "./components/LeaderboardCard";
 import BallFeed from "./components/BallFeed";
 import "./App.css";
 
@@ -31,14 +36,87 @@ export default function App() {
     const [scorePulseKey, setScorePulseKey] = useState(0);
     const [reloadTick, setReloadTick] = useState(0);
 
+    const [user, setUser] = useState(null);
+    const [predictions, setPredictions] = useState([]);
+    const [loadingPredictions, setLoadingPredictions] = useState(false);
+    const [leaderboard, setLeaderboard] = useState([]);
+    const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+    const [leaderboardError, setLeaderboardError] = useState("");
+
     const stateRef = useRef({
         match: null,
         balls: [],
         lastProcessedSeq: 0,
         lastScoreboardSeq: 0
     });
+    const userRef = useRef(null);
     const socketRef = useRef(null);
     const refreshTimerRef = useRef(null);
+
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
+
+    // Restore authenticated user session if a token already exists
+    useEffect(() => {
+        if (!getAuthToken()) return;
+        const controller = new AbortController();
+        getMe(controller.signal)
+            .then((profile) => {
+                if (!controller.signal.aborted) {
+                    setUser(profile);
+                }
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) {
+                    authLogout();
+                    setUser(null);
+                }
+            });
+        return () => controller.abort();
+    }, []);
+
+    const refreshLeaderboard = useCallback(async (matchId, signal) => {
+        if (!matchId) return;
+        setLoadingLeaderboard(true);
+        setLeaderboardError("");
+        try {
+            const data = await getLeaderboard(matchId, signal);
+            if (!signal?.aborted) {
+                setLeaderboard(Array.isArray(data) ? data : []);
+            }
+        } catch (err) {
+            if (!signal?.aborted && err?.code !== "ERR_CANCELED") {
+                setLeaderboardError("Unable to load leaderboard.");
+            }
+        } finally {
+            if (!signal?.aborted) {
+                setLoadingLeaderboard(false);
+            }
+        }
+    }, []);
+
+    const refreshMyPredictions = useCallback(async (matchId, signal) => {
+        if (!matchId || userRef.current?.role !== "FAN") {
+            setPredictions([]);
+            return;
+        }
+        setLoadingPredictions(true);
+        try {
+            const data = await getMyPredictions(matchId, signal);
+            if (!signal?.aborted) {
+                setPredictions(Array.isArray(data) ? data : []);
+            }
+        } catch (err) {
+            if (!signal?.aborted && err?.code !== "ERR_CANCELED") {
+                setPredictions([]);
+            }
+        } finally {
+            if (!signal?.aborted) {
+                setLoadingPredictions(false);
+            }
+        }
+    }, []);
 
     const scheduleSingleMatchRefresh = useCallback((matchId, seqSnapshot) => {
         if (refreshTimerRef.current !== null) return;
@@ -132,6 +210,55 @@ export default function App() {
         };
     }, [selectedMatchId, reloadTick]);
 
+    // Load leaderboard whenever active match changes
+    useEffect(() => {
+        if (loading || error || !selectedMatchId) return;
+        const controller = new AbortController();
+        getLeaderboard(selectedMatchId, controller.signal)
+            .then((data) => {
+                if (!controller.signal.aborted) {
+                    setLeaderboard(Array.isArray(data) ? data : []);
+                    setLeaderboardError("");
+                }
+            })
+            .catch((err) => {
+                if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") {
+                    setLeaderboardError("Unable to load leaderboard.");
+                }
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) {
+                    setLoadingLeaderboard(false);
+                }
+            });
+        return () => controller.abort();
+    }, [loading, error, selectedMatchId, reloadTick]);
+
+    // Load authenticated fan's predictions whenever match or user changes
+    useEffect(() => {
+        if (loading || error || !selectedMatchId || user?.role !== "FAN") {
+            return;
+        }
+        const controller = new AbortController();
+        getMyPredictions(selectedMatchId, controller.signal)
+            .then((data) => {
+                if (!controller.signal.aborted) {
+                    setPredictions(Array.isArray(data) ? data : []);
+                }
+            })
+            .catch((err) => {
+                if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") {
+                    setPredictions([]);
+                }
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) {
+                    setLoadingPredictions(false);
+                }
+            });
+        return () => controller.abort();
+    }, [loading, error, selectedMatchId, user, reloadTick]);
+
     // Open exactly one WebSocket connection after initial REST snapshot loads
     useEffect(() => {
         if (loading || error || !selectedMatchId) {
@@ -145,6 +272,14 @@ export default function App() {
                 setConnectionStatus(nextStatus);
             },
             onEvent: (event) => {
+                if (event?.type === "prediction_update" && event.matchId === selectedMatchId) {
+                    refreshLeaderboard(selectedMatchId);
+                    if (userRef.current?.role === "FAN") {
+                        refreshMyPredictions(selectedMatchId);
+                    }
+                    return;
+                }
+
                 const result = applyBallEvent(stateRef.current, event, selectedMatchId);
                 if (!result.accepted) return;
 
@@ -174,7 +309,7 @@ export default function App() {
                 socketRef.current = null;
             }
         };
-    }, [loading, error, selectedMatchId, reloadTick, scheduleSingleMatchRefresh]);
+    }, [loading, error, selectedMatchId, reloadTick, scheduleSingleMatchRefresh, refreshLeaderboard, refreshMyPredictions]);
 
     const annotatedBalls = useMemo(
         () => annotateBallsWithOverPositions(balls),
@@ -219,7 +354,11 @@ export default function App() {
                                 key={m.id}
                                 type="button"
                                 className={`match-tab ${m.id === selectedMatchId ? "match-tab-active" : ""}`}
-                                onClick={() => setSelectedMatchId(m.id)}
+                                onClick={() => {
+                                    setSelectedMatchId(m.id);
+                                    setPredictions([]);
+                                    setLeaderboard([]);
+                                }}
                                 aria-pressed={m.id === selectedMatchId}
                             >
                                 {m.teamA} vs {m.teamB}
@@ -290,6 +429,31 @@ export default function App() {
                         <RecentBallsStrip
                             annotatedBalls={annotatedBalls}
                             newestSeq={newestSeq}
+                        />
+
+                        <PredictionsPanel
+                            match={matchData}
+                            annotatedBalls={annotatedBalls}
+                            user={user}
+                            predictions={predictions}
+                            loadingPredictions={loadingPredictions}
+                            onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)}
+                            onLogout={() => {
+                                authLogout();
+                                setUser(null);
+                                setPredictions([]);
+                            }}
+                            onPredictionSubmitted={(saved) => {
+                                setPredictions((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+                                refreshLeaderboard(selectedMatchId);
+                            }}
+                        />
+
+                        <LeaderboardCard
+                            entries={leaderboard}
+                            loading={loadingLeaderboard}
+                            error={leaderboardError}
+                            currentUserId={user?.id ?? null}
                         />
 
                         <BallFeed
