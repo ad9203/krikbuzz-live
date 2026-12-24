@@ -1,13 +1,18 @@
 package krikbuzz_backend.controller;
 
 import krikbuzz_backend.entity.Match;
+import krikbuzz_backend.entity.Role;
+import krikbuzz_backend.entity.User;
 import krikbuzz_backend.repository.BallRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import krikbuzz_backend.repository.UserRepository;
+import krikbuzz_backend.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -30,11 +35,22 @@ class ApiContractMockMvcTest {
     @Autowired
     private BallRepository ballRepository;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JwtService jwtService;
+
+    private String adminToken;
+
     @BeforeEach
     void setUp() {
         ballRepository.deleteAll();
         matchRepository.deleteAll();
+        userRepository.deleteAll();
         matchRepository.save(new Match("demo", "India", "Australia"));
+        User admin = userRepository.save(new User("admin-contract@example.com", "unused-hash", "Admin", Role.ADMIN));
+        adminToken = jwtService.generateToken(admin);
     }
 
     @Test
@@ -63,6 +79,7 @@ class ApiContractMockMvcTest {
     @Test
     void postBallUpdatesMatchAndBallHistory() throws Exception {
         mockMvc.perform(post("/api/matches/demo/balls")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -101,6 +118,7 @@ class ApiContractMockMvcTest {
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(post("/api/matches/demo/balls")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

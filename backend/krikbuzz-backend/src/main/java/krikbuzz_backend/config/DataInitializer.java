@@ -2,9 +2,11 @@ package krikbuzz_backend.config;
 
 import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.repository.MatchRepository;
+import krikbuzz_backend.service.AuthService;
 import krikbuzz_backend.service.MatchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,7 +19,11 @@ public class DataInitializer {
     @Bean
     CommandLineRunner initializeMatches(
             MatchRepository matchRepository,
-            MatchService matchService) {
+            MatchService matchService,
+            AuthService authService,
+            @Value("${app.admin.email:}") String adminEmail,
+            @Value("${app.admin.password:}") String adminPassword,
+            @Value("${app.admin.name:Admin}") String adminName) {
 
         return args -> {
             if (!matchRepository.existsById("demo")) {
@@ -32,6 +38,8 @@ public class DataInitializer {
             if (reconciled > 0) {
                 log.info("Reconciled summary counters for {} match(es) from persisted ball events.", reconciled);
             }
+
+            authService.provisionAdminIfConfigured(adminEmail, adminPassword, adminName);
         };
     }
 }

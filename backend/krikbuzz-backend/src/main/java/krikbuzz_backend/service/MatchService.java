@@ -30,6 +30,13 @@ public class MatchService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public void requireMatchExists(String matchId) {
+        if (!matchRepository.existsById(matchId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Match not found");
+        }
+    }
+
     /**
      * Recomputes a match's persisted summary fields from its persisted balls
      * for the match's current innings. Idempotent and safe to run on startup.
