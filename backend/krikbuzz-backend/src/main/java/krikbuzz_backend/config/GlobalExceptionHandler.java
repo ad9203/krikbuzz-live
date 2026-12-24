@@ -1,6 +1,7 @@
 package krikbuzz_backend.config;
 
 import jakarta.servlet.http.HttpServletRequest;
+import krikbuzz_backend.moderation.ModerationUnavailableException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -43,6 +44,18 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException ex,
             HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST.value(), "Bad Request", "Malformed request payload", request.getRequestURI());
+    }
+
+    @ExceptionHandler(ModerationUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleModerationUnavailable(
+            ModerationUnavailableException ex,
+            HttpServletRequest request) {
+        return build(
+                HttpStatus.SERVICE_UNAVAILABLE.value(),
+                "Service Unavailable",
+                ex.getMessage() != null ? ex.getMessage() : "Chat moderation service is unavailable",
+                request.getRequestURI()
+        );
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

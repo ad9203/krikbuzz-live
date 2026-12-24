@@ -4,17 +4,20 @@ import { getAllMatches, getBallsSince } from "./services/matchService";
 import { getAuthToken } from "./services/api";
 import { getMe, logout as authLogout } from "./services/authService";
 import { getLeaderboard, getMyPredictions } from "./services/predictionService";
+import { getChatHistory } from "./services/chatService";
 import { createMatchSocket } from "./services/matchSocket";
 import {
     CONNECTION_STATUS,
     annotateBallsWithOverPositions,
     applyBallEvent
 } from "./utils/matchState";
+import { mergeChatMessage, normalizeChatHistory } from "./utils/chatState";
 import ConnectionBadge from "./components/ConnectionBadge";
 import ScoreboardCard from "./components/ScoreboardCard";
 import RecentBallsStrip from "./components/RecentBallsStrip";
 import PredictionsPanel from "./components/PredictionsPanel";
 import LeaderboardCard from "./components/LeaderboardCard";
+import FanChatPanel from "./components/FanChatPanel";
 import BallFeed from "./components/BallFeed";
 import "./App.css";
 
@@ -42,6 +45,9 @@ export default function App() {
     const [leaderboard, setLeaderboard] = useState([]);
     const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
     const [leaderboardError, setLeaderboardError] = useState("");
+    const [chatMessages, setChatMessages] = useState([]);
+    const [loadingChat, setLoadingChat] = useState(false);
+    const [chatLoadError, setChatLoadError] = useState("");
 
     const stateRef = useRef({
         match: null,
@@ -234,6 +240,30 @@ export default function App() {
         return () => controller.abort();
     }, [loading, error, selectedMatchId, reloadTick]);
 
+    // Load chat history whenever active match changes
+    useEffect(() => {
+        if (loading || error || !selectedMatchId) return;
+        const controller = new AbortController();
+        getChatHistory(selectedMatchId, controller.signal)
+            .then((data) => {
+                if (!controller.signal.aborted) {
+                    setChatMessages(normalizeChatHistory(data));
+                    setChatLoadError("");
+                }
+            })
+            .catch((err) => {
+                if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") {
+                    setChatLoadError("Unable to load chat history.");
+                }
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) {
+                    setLoadingChat(false);
+                }
+            });
+        return () => controller.abort();
+    }, [loading, error, selectedMatchId, reloadTick]);
+
     // Load authenticated fan's predictions whenever match or user changes
     useEffect(() => {
         if (loading || error || !selectedMatchId || user?.role !== "FAN") {
@@ -277,6 +307,11 @@ export default function App() {
                     if (userRef.current?.role === "FAN") {
                         refreshMyPredictions(selectedMatchId);
                     }
+                    return;
+                }
+
+                if (event?.type === "chat" && event.matchId === selectedMatchId) {
+                    setChatMessages((prev) => mergeChatMessage(prev, event, selectedMatchId));
                     return;
                 }
 
@@ -358,6 +393,7 @@ export default function App() {
                                     setSelectedMatchId(m.id);
                                     setPredictions([]);
                                     setLeaderboard([]);
+                                    setChatMessages([]);
                                 }}
                                 aria-pressed={m.id === selectedMatchId}
                             >
@@ -454,6 +490,17 @@ export default function App() {
                             loading={loadingLeaderboard}
                             error={leaderboardError}
                             currentUserId={user?.id ?? null}
+                        />
+
+                        <FanChatPanel
+                            matchId={selectedMatchId}
+                            messages={chatMessages}
+                            loading={loadingChat}
+                            loadError={chatLoadError}
+                            user={user}
+                            onMessageSent={(saved) => {
+                                setChatMessages((prev) => mergeChatMessage(prev, saved, selectedMatchId));
+                            }}
                         />
 
                         <BallFeed

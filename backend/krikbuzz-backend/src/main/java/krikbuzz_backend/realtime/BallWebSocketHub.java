@@ -99,8 +99,22 @@ public class BallWebSocketHub {
         if (settledEvent == null || settledEvent.message() == null) {
             return;
         }
-        var message = settledEvent.message();
-        Set<BallClientConnection> set = connectionsByMatch.get(message.matchId());
+        broadcastControl(settledEvent.message().matchId(), settledEvent.message());
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onChatMessageCommitted(ChatMessageCommittedEvent committedEvent) {
+        if (committedEvent == null || committedEvent.message() == null) {
+            return;
+        }
+        broadcastControl(committedEvent.message().matchId(), committedEvent.message());
+    }
+
+    private void broadcastControl(String matchId, Object message) {
+        if (matchId == null || message == null) {
+            return;
+        }
+        Set<BallClientConnection> set = connectionsByMatch.get(matchId);
         if (set == null || set.isEmpty()) {
             return;
         }

@@ -3,6 +3,8 @@ package krikbuzz_backend.config;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import krikbuzz_backend.security.JwtAuthenticationFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -31,6 +33,8 @@ import java.util.Map;
 @EnableMethodSecurity
 public class SecurityConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final ObjectMapper objectMapper;
     private final String allowedOrigins;
@@ -56,14 +60,20 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(ex -> ex
-                .authenticationEntryPoint((request, response, authException) ->
+                .authenticationEntryPoint((request, response, authException) -> {
+                    if (isChatPost(request.getMethod(), request.getRequestURI())) {
+                        log.info("Chat request: auth=anonymous httpResult=401_unauthorized");
+                    }
                     writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized",
-                        "Authentication required", request.getRequestURI())
-                )
-                .accessDeniedHandler((request, response, accessDeniedException) ->
+                        "Authentication required", request.getRequestURI());
+                })
+                .accessDeniedHandler((request, response, accessDeniedException) -> {
+                    if (isChatPost(request.getMethod(), request.getRequestURI())) {
+                        log.info("Chat request: auth=authenticated_non_fan httpResult=403_forbidden");
+                    }
                     writeError(response, HttpServletResponse.SC_FORBIDDEN, "Forbidden",
-                        "Access denied", request.getRequestURI())
-                )
+                        "Access denied", request.getRequestURI());
+                })
             )
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
@@ -71,10 +81,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                 .requestMatchers("/ws", "/ws/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/matches", "/api/matches/*/balls", "/api/matches/*/leaderboard").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/matches", "/api/matches/*/balls", "/api/matches/*/leaderboard", "/api/matches/*/chat").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/predictions").hasRole("FAN")
                 .requestMatchers(HttpMethod.GET, "/api/matches/*/predictions/me").hasRole("FAN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/chat").hasRole("FAN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/simulate").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/balls").hasRole("ADMIN")
                 .anyRequest().authenticated()
@@ -101,6 +112,13 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private static boolean isChatPost(String method, String uri) {
+        return HttpMethod.POST.matches(method)
+                && uri != null
+                && uri.startsWith("/api/matches/")
+                && uri.endsWith("/chat");
     }
 
     private void writeError(
