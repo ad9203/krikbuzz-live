@@ -18,6 +18,13 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
             Long seq
     );
 
+    // Retrieve bounded replay range: since < seq <= snapshotSeq
+    List<Ball> findByMatchIdAndSeqGreaterThanAndSeqLessThanEqualOrderBySeqAsc(
+            String matchId,
+            Long since,
+            Long snapshotSeq
+    );
+
     // Retrieve all ball events for a match and innings in sequence order
     List<Ball> findByMatchIdAndInningsOrderBySeqAsc(String matchId, Integer innings);
 

@@ -1,12 +1,15 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.dto.BallEventMessage;
 import krikbuzz_backend.dto.BallHistoryResponse;
 import krikbuzz_backend.dto.BallResponse;
 import krikbuzz_backend.dto.CreateBallRequest;
 import krikbuzz_backend.entity.Ball;
 import krikbuzz_backend.entity.Match;
+import krikbuzz_backend.realtime.BallCommittedEvent;
 import krikbuzz_backend.repository.BallRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,12 +23,15 @@ public class BallService {
 
     private final BallRepository ballRepository;
     private final MatchRepository matchRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public BallService(
             BallRepository ballRepository,
-            MatchRepository matchRepository) {
+            MatchRepository matchRepository,
+            ApplicationEventPublisher eventPublisher) {
         this.ballRepository = ballRepository;
         this.matchRepository = matchRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +66,21 @@ public class BallService {
                 .map(Ball::getSeq)
                 .orElse(0L);
     }
+
+    @Transactional(readOnly = true)
+    public ReplaySnapshot getReplaySnapshot(String matchId, long since) {
+        long snapshotSeq = getLatestSeq(matchId);
+        List<BallEventMessage> events = (snapshotSeq > since)
+                ? ballRepository
+                    .findByMatchIdAndSeqGreaterThanAndSeqLessThanEqualOrderBySeqAsc(matchId, since, snapshotSeq)
+                    .stream()
+                    .map(BallEventMessage::fromReplayBall)
+                    .toList()
+                : List.of();
+        return new ReplaySnapshot(snapshotSeq, events);
+    }
+
+    public record ReplaySnapshot(long snapshotSeq, List<BallEventMessage> events) {}
 
     @Transactional
     public BallResponse createBall(String matchId, CreateBallRequest request) {
@@ -190,7 +211,12 @@ public class BallService {
         match.setTotalRuns(currentRuns + outcome.totalRuns());
         match.setWickets(currentWickets + (outcome.wicket() ? 1 : 0));
         match.setLegalBalls(currentLegalBalls + (outcome.legalDelivery() ? 1 : 0));
-        matchRepository.save(match);
+        Match savedMatch = matchRepository.save(match);
+
+        // Published strictly after transaction commit by BallWebSocketHub
+        eventPublisher.publishEvent(new BallCommittedEvent(
+                BallEventMessage.fromBallAndMatch(savedBall, savedMatch)
+        ));
 
         return toResponse(savedBall);
     }
