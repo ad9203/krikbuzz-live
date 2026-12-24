@@ -13,6 +13,7 @@ import java.util.Locale;
 public final class BallScoringRules {
 
     public static final int MAX_WICKETS_PER_INNINGS = 10;
+    public static final int MAX_INNINGS = 2;
     public static final int BALLS_PER_OVER = 6;
 
     private BallScoringRules() {
@@ -48,7 +49,7 @@ public final class BallScoringRules {
 
     public static ScoringOutcome evaluate(CreateBallRequest request) {
         if (request == null ||
-                request.innings() == null || request.innings() < 1 ||
+                request.innings() == null || request.innings() < 1 || request.innings() > MAX_INNINGS ||
                 request.overNumber() == null || request.overNumber() < 0 ||
                 request.batterRuns() == null || request.batterRuns() < 0 ||
                 request.extraRuns() == null || request.extraRuns() < 0 ||

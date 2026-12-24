@@ -21,6 +21,9 @@ public class Match {
     @Column(nullable = false)
     private String status;
 
+    @Column(name = "current_cycle", nullable = false, columnDefinition = "integer default 1")
+    private Integer currentCycle = 1;
+
     @Column(name = "current_innings")
     private Integer currentInnings;
 
@@ -44,6 +47,7 @@ public class Match {
         this.teamA = teamA;
         this.teamB = teamB;
         this.status = "LIVE";
+        this.currentCycle = 1;
         this.currentInnings = 1;
         this.totalRuns = 0;
         this.wickets = 0;
@@ -83,6 +87,14 @@ public class Match {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Integer getCurrentCycle() {
+        return currentCycle != null ? currentCycle : 1;
+    }
+
+    public void setCurrentCycle(Integer currentCycle) {
+        this.currentCycle = currentCycle != null ? currentCycle : 1;
     }
 
     public Integer getCurrentInnings() {

@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.function.Function;
 
 @Service
 public class BallService {
@@ -52,6 +53,14 @@ public class BallService {
         return new BallHistoryResponse(responses);
     }
 
+    @Transactional(readOnly = true)
+    public long getLatestSeq(String matchId) {
+        return ballRepository
+                .findTopByMatchIdOrderBySeqDesc(matchId)
+                .map(Ball::getSeq)
+                .orElse(0L);
+    }
+
     @Transactional
     public BallResponse createBall(String matchId, CreateBallRequest request) {
         // 1. Lock the match row for serialized seq allocation and atomic summary update
@@ -61,17 +70,70 @@ public class BallService {
                         "Match not found"
                 ));
 
-        // 2. Validate delivery payload and compute authoritative scoring outcome
+        return applyBall(match, request);
+    }
+
+    /**
+     * Atomically locks the match, transitions innings (1 -> 2) or cycle (after innings 2 completes),
+     * generates a delivery via the provided callback, and persists ball + match summary in ONE transaction.
+     */
+    @Transactional
+    public BallResponse createSimulatedBall(
+            String matchId,
+            int oversPerInnings,
+            Function<SimulatedState, CreateBallRequest> requestSupplier) {
+        Match match = matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Match not found"
+                ));
+
+        int maxLegalBalls = Math.max(1, oversPerInnings) * BallScoringRules.BALLS_PER_OVER;
+        int currentCycle = match.getCurrentCycle();
+        int currentInnings = match.getCurrentInnings() != null ? match.getCurrentInnings() : 1;
+        int currentWickets = match.getWickets() != null ? match.getWickets() : 0;
+        int currentLegalBalls = match.getLegalBalls() != null ? match.getLegalBalls() : 0;
+
+        boolean inningsComplete = currentWickets >= BallScoringRules.MAX_WICKETS_PER_INNINGS
+                || currentLegalBalls >= maxLegalBalls;
+
+        if (inningsComplete) {
+            if (currentInnings == 1) {
+                currentInnings = 2;
+            } else {
+                // Innings 2 complete: loop into a fresh cycle without deleting prior balls.
+                currentCycle += 1;
+                currentInnings = 1;
+                match.setCurrentCycle(currentCycle);
+                match.setCurrentInnings(1);
+                match.setTotalRuns(0);
+                match.setWickets(0);
+                match.setLegalBalls(0);
+            }
+            currentLegalBalls = 0;
+        }
+
+        int targetOver = currentLegalBalls / BallScoringRules.BALLS_PER_OVER;
+        CreateBallRequest request = requestSupplier.apply(
+                new SimulatedState(currentCycle, currentInnings, targetOver)
+        );
+        return applyBall(match, request);
+    }
+
+    public record SimulatedState(int cycle, int innings, int overNumber) {}
+
+    private BallResponse applyBall(Match match, CreateBallRequest request) {
+        // Validate delivery payload and compute authoritative scoring outcome
         BallScoringRules.ScoringOutcome outcome = BallScoringRules.evaluate(request);
 
-        // 3. Validate innings progression, wicket cap, and over number consistency
+        int currentCycle = match.getCurrentCycle();
         int currentInnings = match.getCurrentInnings() != null ? match.getCurrentInnings() : 1;
         int currentRuns = match.getTotalRuns() != null ? match.getTotalRuns() : 0;
         int currentWickets = match.getWickets() != null ? match.getWickets() : 0;
         int currentLegalBalls = match.getLegalBalls() != null ? match.getLegalBalls() : 0;
 
         int requestedInnings = request.innings();
-        if (requestedInnings == currentInnings + 1) {
+        if (requestedInnings == currentInnings + 1 && requestedInnings <= BallScoringRules.MAX_INNINGS) {
             currentInnings = requestedInnings;
             currentRuns = 0;
             currentWickets = 0;
@@ -98,17 +160,18 @@ public class BallService {
             );
         }
 
-        // 4. Allocate the next per-match sequence number (increments for ALL deliveries)
+        // Allocate the next globally increasing per-match sequence number (all deliveries)
         long latestSeq = ballRepository
-                .findTopByMatchIdOrderBySeqDesc(matchId)
+                .findTopByMatchIdOrderBySeqDesc(match.getId())
                 .map(Ball::getSeq)
                 .orElse(0L);
         long nextSeq = latestSeq + 1;
 
-        // 5. Persist the ball event
+        // Persist the ball event
         Ball ball = new Ball();
-        ball.setMatchId(matchId);
+        ball.setMatchId(match.getId());
         ball.setSeq(nextSeq);
+        ball.setCycle(currentCycle);
         ball.setInnings(currentInnings);
         ball.setOverNumber(request.overNumber());
         ball.setBatterRuns(outcome.batterRuns());
@@ -121,7 +184,8 @@ public class BallService {
 
         Ball savedBall = ballRepository.save(ball);
 
-        // 6. Atomically update the match summary inside the same transaction
+        // Atomically update the match summary inside the same transaction
+        match.setCurrentCycle(currentCycle);
         match.setCurrentInnings(currentInnings);
         match.setTotalRuns(currentRuns + outcome.totalRuns());
         match.setWickets(currentWickets + (outcome.wicket() ? 1 : 0));

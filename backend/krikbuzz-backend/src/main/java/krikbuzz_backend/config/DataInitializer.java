@@ -4,6 +4,7 @@ import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.repository.MatchRepository;
 import krikbuzz_backend.service.AuthService;
 import krikbuzz_backend.service.MatchService;
+import krikbuzz_backend.simulator.DemoSimulatorService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,9 +22,12 @@ public class DataInitializer {
             MatchRepository matchRepository,
             MatchService matchService,
             AuthService authService,
+            DemoSimulatorService simulatorService,
             @Value("${app.admin.email:}") String adminEmail,
             @Value("${app.admin.password:}") String adminPassword,
-            @Value("${app.admin.name:Admin}") String adminName) {
+            @Value("${app.admin.name:Admin}") String adminName,
+            @Value("${app.simulator.enabled:true}") boolean simulatorEnabled,
+            @Value("${app.simulator.auto-start:false}") boolean simulatorAutoStart) {
 
         return args -> {
             if (!matchRepository.existsById("demo")) {
@@ -40,6 +44,12 @@ public class DataInitializer {
             }
 
             authService.provisionAdminIfConfigured(adminEmail, adminPassword, adminName);
+
+            if (simulatorEnabled && simulatorAutoStart) {
+                simulatorService.start();
+            } else {
+                log.info("Demo match simulator auto-start is disabled (SIMULATOR_AUTO_START={}).", simulatorAutoStart);
+            }
         };
     }
 }

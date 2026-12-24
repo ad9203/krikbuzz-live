@@ -17,6 +17,10 @@ import java.time.LocalDateTime;
         @Index(
             name = "idx_balls_match_innings",
             columnList = "match_id, innings"
+        ),
+        @Index(
+            name = "idx_balls_match_cycle_innings",
+            columnList = "match_id, cycle, innings"
         )
     }
 )
@@ -40,6 +44,9 @@ public class Ball {
 
     @Column(nullable = false)
     private Long seq;
+
+    @Column(nullable = false, columnDefinition = "integer default 1")
+    private Integer cycle = 1;
 
     @Column(nullable = false)
     private Integer innings;
@@ -101,6 +108,14 @@ public class Ball {
 
     public void setSeq(Long seq) {
         this.seq = seq;
+    }
+
+    public Integer getCycle() {
+        return cycle != null ? cycle : 1;
+    }
+
+    public void setCycle(Integer cycle) {
+        this.cycle = cycle != null ? cycle : 1;
     }
 
     public Integer getInnings() {

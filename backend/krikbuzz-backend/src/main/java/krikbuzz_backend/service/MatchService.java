@@ -49,8 +49,10 @@ public class MatchService {
                         "Match not found"
                 ));
 
+        int cycle = match.getCurrentCycle();
         int innings = match.getCurrentInnings() != null ? match.getCurrentInnings() : 1;
-        List<Ball> inningsBalls = ballRepository.findByMatchIdAndInningsOrderBySeqAsc(matchId, innings);
+        List<Ball> inningsBalls = ballRepository
+                .findByMatchIdAndCycleAndInningsOrderBySeqAsc(matchId, cycle, innings);
 
         int expectedRuns = 0;
         int expectedWickets = 0;
@@ -73,6 +75,7 @@ public class MatchService {
                 || currentRuns != expectedRuns
                 || currentWickets != expectedWickets
                 || currentLegalBalls != expectedLegalBalls) {
+            match.setCurrentCycle(cycle);
             match.setCurrentInnings(innings);
             match.setTotalRuns(expectedRuns);
             match.setWickets(expectedWickets);
