@@ -1,0 +1,107 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: #0f172a;
+    color: white;
+    font-family: Arial, sans-serif;
+}
+
+.app-container {
+    min-height: 100vh;
+    padding: 25px;
+}
+
+.app-header {
+    text-align: center;
+    padding: 30px 10px;
+}
+
+.app-header h1 {
+    color: #38bdf8;
+    font-size: 32px;
+}
+
+.app-header p {
+    color: #94a3b8;
+    margin-top: 8px;
+}
+
+.matches-container {
+    max-width: 700px;
+    margin: 30px auto;
+}
+
+.matches-container h2 {
+    margin-bottom: 20px;
+}
+
+.match-list {
+    display: grid;
+    gap: 18px;
+}
+
+.match-card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 14px;
+    padding: 22px;
+}
+
+.match-status {
+    color: #4ade80;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.live-dot {
+    width: 8px;
+    height: 8px;
+    background: #4ade80;
+    border-radius: 50%;
+}
+
+.teams {
+    display: flex;
+    justify-content: space-between;
+    gap: 15px;
+    margin-top: 25px;
+}
+
+.teams h3 {
+    font-size: 20px;
+}
+
+.score {
+    margin-top: 22px;
+}
+
+.score p {
+    font-size: 28px;
+    font-weight: bold;
+}
+
+.score span,
+.overs {
+    color: #94a3b8;
+    font-size: 14px;
+}
+
+.overs {
+    margin-top: 8px;
+}
+
+.message {
+    text-align: center;
+    margin-top: 100px;
+}
+
+.error {
+    color: #f87171;
+}
