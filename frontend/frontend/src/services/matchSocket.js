@@ -12,6 +12,7 @@ export function createMatchSocket({
     onStatusChange
 }) {
     let socket = null;
+    let initialConnectTimer = null;
     let reconnectTimer = null;
     let attempt = 0;
     let disposed = false;
@@ -23,7 +24,11 @@ export function createMatchSocket({
         }
     };
 
-    const clearReconnectTimer = () => {
+    const clearTimers = () => {
+        if (initialConnectTimer !== null) {
+            window.clearTimeout(initialConnectTimer);
+            initialConnectTimer = null;
+        }
         if (reconnectTimer !== null) {
             window.clearTimeout(reconnectTimer);
             reconnectTimer = null;
@@ -32,12 +37,22 @@ export function createMatchSocket({
 
     const cleanupSocket = (target) => {
         if (!target) return;
-        target.onopen = null;
         target.onmessage = null;
         target.onerror = null;
         target.onclose = null;
-        if (target.readyState === WebSocket.OPEN || target.readyState === WebSocket.CONNECTING) {
+
+        if (target.readyState === WebSocket.OPEN) {
+            target.onopen = null;
             target.close(1000, "client cleanup");
+        } else if (target.readyState === WebSocket.CONNECTING) {
+            // Wait for handshake completion before closing to avoid browser warnings
+            // on intentional cleanup (e.g. fast unmount or match switch).
+            target.onopen = () => {
+                target.onopen = null;
+                target.close(1000, "client cleanup");
+            };
+        } else {
+            target.onopen = null;
         }
     };
 
@@ -113,13 +128,13 @@ export function createMatchSocket({
     const handleOnline = () => {
         if (disposed) return;
         attempt = 0;
-        clearReconnectTimer();
+        clearTimers();
         connect();
     };
 
     const handleOffline = () => {
         if (disposed) return;
-        clearReconnectTimer();
+        clearTimers();
         if (socket) {
             const old = socket;
             socket = null;
@@ -130,13 +145,19 @@ export function createMatchSocket({
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-    connect();
+
+    // Defer initial handshake by one tick so React StrictMode's synchronous
+    // mount -> cleanup -> mount cycle cancels the first attempt cleanly.
+    initialConnectTimer = window.setTimeout(() => {
+        initialConnectTimer = null;
+        connect();
+    }, 0);
 
     return {
         reconnectNow() {
             if (disposed) return;
             attempt = 0;
-            clearReconnectTimer();
+            clearTimers();
             if (socket) {
                 const old = socket;
                 socket = null;
@@ -146,7 +167,7 @@ export function createMatchSocket({
         },
         dispose() {
             disposed = true;
-            clearReconnectTimer();
+            clearTimers();
             window.removeEventListener("online", handleOnline);
             window.removeEventListener("offline", handleOffline);
             if (socket) {
