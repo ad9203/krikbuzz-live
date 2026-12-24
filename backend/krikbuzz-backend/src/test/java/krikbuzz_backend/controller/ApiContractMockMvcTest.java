@@ -5,6 +5,7 @@ import krikbuzz_backend.entity.Role;
 import krikbuzz_backend.entity.User;
 import krikbuzz_backend.repository.BallRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import krikbuzz_backend.repository.RoleChangeAuditRepository;
 import krikbuzz_backend.repository.UserRepository;
 import krikbuzz_backend.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,12 +40,16 @@ class ApiContractMockMvcTest {
     private UserRepository userRepository;
 
     @Autowired
+    private RoleChangeAuditRepository auditRepository;
+
+    @Autowired
     private JwtService jwtService;
 
     private String adminToken;
 
     @BeforeEach
     void setUp() {
+        auditRepository.deleteAll();
         ballRepository.deleteAll();
         matchRepository.deleteAll();
         userRepository.deleteAll();

@@ -48,6 +48,18 @@
 | `role` | `String` (len 20) | NO | `FAN` or `ADMIN` |
 | `created_at` | `LocalDateTime` | NO | |
 
+### `role_change_audits` (`krikbuzz_backend.entity.RoleChangeAudit` — Phase 2)
+| Column | Java Type | Nullable | Notes |
+| --- | --- | --- | --- |
+| `id` | `Long` (`IDENTITY`) | NO (PK) | |
+| `actor_user_id` | `Long` | NO | FK `fk_role_audit_actor` → `users(id)` |
+| `actor_email` | `String` (len 255) | NO | Snapshot of acting admin email |
+| `target_user_id` | `Long` | NO | FK `fk_role_audit_target` → `users(id)`; indexed `idx_role_audit_target` |
+| `target_email` | `String` (len 255) | NO | Snapshot of target user email |
+| `previous_role` | `String` (len 20) | NO | `FAN` or `ADMIN` |
+| `new_role` | `String` (len 20) | NO | `FAN` or `ADMIN` |
+| `changed_at` | `LocalDateTime` | NO | Indexed `idx_role_audit_changed_at` |
+
 ## Step-by-Step Safe Cutover Procedure
 
 1. **Run read-only audit on Neon**: Execute [phase-1-neon-schema-audit.sql](phase-1-neon-schema-audit.sql) in the Neon SQL Editor and confirm:
