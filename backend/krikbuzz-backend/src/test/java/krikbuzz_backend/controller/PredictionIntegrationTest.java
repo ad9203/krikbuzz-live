@@ -68,6 +68,9 @@ class PredictionIntegrationTest {
     private MatchRepository matchRepository;
 
     @Autowired
+    private MatchCycleResultRepository resultRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -105,6 +108,7 @@ class PredictionIntegrationTest {
     }
 
     private void cleanDb() {
+        resultRepository.deleteAll();
         predictionRepository.deleteAll();
         auditRepository.deleteAll();
         ballRepository.deleteAll();

@@ -6,6 +6,7 @@ import {
     isTargetOverLocked,
     findPredictionForOver,
     formatPredictionPoints,
+    formatPredictionStatus,
     normalizeLeaderboard
 } from "./predictionState.js";
 
@@ -51,15 +52,20 @@ test("isTargetOverLocked enforces past innings, started over, and innings end", 
     assert.equal(isTargetOverLocked(match, 2, 0, []), false);
 });
 
-test("findPredictionForOver and formatPredictionPoints behave accurately", () => {
+test("findPredictionForOver, formatPredictionStatus and formatPredictionPoints behave accurately", () => {
     const preds = [
         { id: 1, cycle: 1, innings: 1, over: 2, bucket: "6-10", status: "SETTLED", points: 10 },
-        { id: 2, cycle: 1, innings: 1, over: 3, bucket: "0-5", status: "PENDING", points: 0 }
+        { id: 2, cycle: 1, innings: 1, over: 3, bucket: "0-5", status: "PENDING", points: 0 },
+        { id: 3, cycle: 1, innings: 2, over: 19, bucket: "11+", status: "VOID", points: 0, actualRuns: null, actualBucket: null }
     ];
     assert.equal(findPredictionForOver(preds, 1, 2, 1)?.id, 1);
     assert.equal(findPredictionForOver(preds, 1, 2, 2), null);
+    assert.equal(formatPredictionStatus(preds[0]), "Settled");
+    assert.equal(formatPredictionStatus(preds[1]), "Pending");
+    assert.equal(formatPredictionStatus(preds[2]), "Void");
     assert.equal(formatPredictionPoints(preds[0]), "+10 pts");
     assert.equal(formatPredictionPoints(preds[1]), "Pending");
+    assert.equal(formatPredictionPoints(preds[2]), "Void");
 });
 
 test("normalizeLeaderboard ranks by points, exactCount, displayName, and userId", () => {

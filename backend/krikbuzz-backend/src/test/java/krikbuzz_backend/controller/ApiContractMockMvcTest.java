@@ -78,7 +78,8 @@ class ApiContractMockMvcTest {
                 .andExpect(jsonPath("$[0].wickets").value(0))
                 .andExpect(jsonPath("$[0].legalBalls").value(0))
                 .andExpect(jsonPath("$[0].overs").value("0.0"))
-                .andExpect(jsonPath("$[0].runRate").value(0.0));
+                .andExpect(jsonPath("$[0].runRate").value(0.0))
+                .andExpect(jsonPath("$[0].currentCycle").value(1));
     }
 
     @Test
@@ -111,7 +112,8 @@ class ApiContractMockMvcTest {
 
         mockMvc.perform(get("/api/matches/demo/balls").param("since", "0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.balls[0].seq").value(1));
+                .andExpect(jsonPath("$.balls[0].seq").value(1))
+                .andExpect(jsonPath("$.balls[0].cycle").value(1));
     }
 
     @Test

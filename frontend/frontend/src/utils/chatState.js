@@ -15,8 +15,14 @@ export function validateChatText(raw) {
  * Merges a new chat message into the list, deduplicating by message id
  * and capping to the latest 50 messages in chronological order.
  */
-export function mergeChatMessage(messages, incoming, activeMatchId) {
+export function mergeChatMessage(messages, incoming, activeMatchId, activeCycle = null) {
     if (!incoming || incoming.matchId !== activeMatchId) {
+        return messages;
+    }
+    if (
+        Number.isInteger(activeCycle) && activeCycle > 0 &&
+        Number.isInteger(incoming.cycle) && incoming.cycle !== activeCycle
+    ) {
         return messages;
     }
     if (incoming.id !== undefined && incoming.id !== null) {
@@ -27,6 +33,7 @@ export function mergeChatMessage(messages, incoming, activeMatchId) {
     const next = [...messages, {
         id: incoming.id,
         matchId: incoming.matchId,
+        cycle: incoming.cycle ?? (Number.isInteger(activeCycle) ? activeCycle : 1),
         displayName: incoming.displayName,
         text: incoming.text,
         createdAt: incoming.createdAt
@@ -37,14 +44,21 @@ export function mergeChatMessage(messages, incoming, activeMatchId) {
     return next;
 }
 
-export function normalizeChatHistory(history) {
+export function normalizeChatHistory(history, activeCycle = null) {
     if (!Array.isArray(history)) return [];
     const byId = new Map();
     for (const msg of history) {
         if (msg && msg.id !== undefined && msg.id !== null) {
+            if (
+                Number.isInteger(activeCycle) && activeCycle > 0 &&
+                Number.isInteger(msg.cycle) && msg.cycle !== activeCycle
+            ) {
+                continue;
+            }
             byId.set(msg.id, {
                 id: msg.id,
                 matchId: msg.matchId,
+                cycle: msg.cycle ?? (Number.isInteger(activeCycle) ? activeCycle : 1),
                 displayName: msg.displayName,
                 text: msg.text,
                 createdAt: msg.createdAt
@@ -62,12 +76,15 @@ export function isTimeoutError(err) {
     return err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT";
 }
 
-export function buildChatLoadKey(matchId, reloadTick) {
-    return matchId ? `${matchId}:${reloadTick}` : "";
+export function buildChatLoadKey(matchId, reloadTick, cycle = null) {
+    if (!matchId) return "";
+    return Number.isInteger(cycle) && cycle > 0
+        ? `${matchId}:${reloadTick}:c${cycle}`
+        : `${matchId}:${reloadTick}`;
 }
 
-export function isChatHistoryLoading({ loading, error, selectedMatchId, reloadTick, chatLoadedKey }) {
-    const activeKey = buildChatLoadKey(selectedMatchId, reloadTick);
+export function isChatHistoryLoading({ loading, error, selectedMatchId, reloadTick, chatLoadedKey, activeCycle = null }) {
+    const activeKey = buildChatLoadKey(selectedMatchId, reloadTick, activeCycle);
     return Boolean(!loading && !error && activeKey && chatLoadedKey !== activeKey);
 }
 

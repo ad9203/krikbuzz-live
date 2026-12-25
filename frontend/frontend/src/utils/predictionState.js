@@ -64,8 +64,27 @@ export function findPredictionForOver(predictions, innings, over, currentCycle =
     );
 }
 
+export function formatPredictionStatus(prediction) {
+    if (!prediction || prediction.status === "PENDING") {
+        return "Pending";
+    }
+    if (prediction.status === "VOID") {
+        return "Void";
+    }
+    if (prediction.status === "SETTLED") {
+        return "Settled";
+    }
+    return "Pending";
+}
+
 export function formatPredictionPoints(prediction) {
-    if (!prediction || prediction.status !== "SETTLED") {
+    if (!prediction || prediction.status === "PENDING") {
+        return "Pending";
+    }
+    if (prediction.status === "VOID") {
+        return "Void";
+    }
+    if (prediction.status !== "SETTLED") {
         return "Pending";
     }
     const pts = Number(prediction.points) || 0;

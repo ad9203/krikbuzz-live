@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, AlertTriangle, Radio } from "lucide-react";
-import { getAllMatches, getBallsSince } from "./services/matchService";
+import { getAllMatches, getBallsSince, getMatchResults } from "./services/matchService";
 import { getAuthToken } from "./services/api";
 import { getMe, logout as authLogout } from "./services/authService";
 import { getLeaderboard, getMyPredictions } from "./services/predictionService";
@@ -8,9 +8,16 @@ import { getChatHistory } from "./services/chatService";
 import { createMatchSocket } from "./services/matchSocket";
 import {
     CONNECTION_STATUS,
+    RESULT_TRANSITION_DELAY_MS,
     annotateBallsWithOverPositions,
     applyBallEvent,
-    applyCommentaryEvent
+    applyCommentaryEvent,
+    applyCycleStartedEvent,
+    computeChaseState,
+    computeCountdownSeconds,
+    filterBallsByCycle,
+    mergeMatchResults,
+    resolveInitialResults
 } from "./utils/matchState";
 import {
     buildChatLoadKey,
@@ -20,7 +27,9 @@ import {
     shouldApplyChatLoadResult
 } from "./utils/chatState";
 import ConnectionBadge from "./components/ConnectionBadge";
+import ResultBanner from "./components/ResultBanner";
 import ScoreboardCard from "./components/ScoreboardCard";
+import RunChaseTracker from "./components/RunChaseTracker";
 import RecentBallsStrip from "./components/RecentBallsStrip";
 import PredictionsPanel from "./components/PredictionsPanel";
 import LeaderboardCard from "./components/LeaderboardCard";
@@ -56,19 +65,27 @@ export default function App() {
     const [chatMessages, setChatMessages] = useState([]);
     const [chatLoadedKey, setChatLoadedKey] = useState("");
     const [chatLoadError, setChatLoadError] = useState("");
+    const [activeCycle, setActiveCycle] = useState(1);
+    const [activeResult, setActiveResult] = useState(null);
+    const [recentResults, setRecentResults] = useState([]);
+    const [countdownDeadlineMs, setCountdownDeadlineMs] = useState(0);
+    const [nowMs, setNowMs] = useState(() => Date.now());
 
     const activeChatKeyRef = useRef("");
+    const activeResultRef = useRef(null);
     const loadingChat = isChatHistoryLoading({
         loading,
         error,
         selectedMatchId,
         reloadTick,
-        chatLoadedKey
+        chatLoadedKey,
+        activeCycle
     });
 
     const stateRef = useRef({
         match: null,
         balls: [],
+        activeCycle: 1,
         lastProcessedSeq: 0,
         lastScoreboardSeq: 0,
         pendingCommentaryBySeq: {}
@@ -80,6 +97,24 @@ export default function App() {
     useEffect(() => {
         userRef.current = user;
     }, [user]);
+
+    useEffect(() => {
+        activeResultRef.current = activeResult;
+    }, [activeResult]);
+
+    useEffect(() => {
+        if (!countdownDeadlineMs) return;
+        const timer = window.setInterval(() => {
+            const current = Date.now();
+            setNowMs(current);
+            if (current >= countdownDeadlineMs) {
+                window.clearInterval(timer);
+            }
+        }, 250);
+        return () => window.clearInterval(timer);
+    }, [countdownDeadlineMs]);
+
+    const countdownSeconds = computeCountdownSeconds(countdownDeadlineMs, nowMs);
 
     // Restore authenticated user session if a token already exists
     useEffect(() => {
@@ -185,9 +220,14 @@ export default function App() {
                     setSelectedMatchId(null);
                     setMatchData(null);
                     setBalls([]);
+                    setActiveCycle(1);
+                    setActiveResult(null);
+                    setRecentResults([]);
+                    setCountdownDeadlineMs(0);
                     stateRef.current = {
                         match: null,
                         balls: [],
+                        activeCycle: 1,
                         lastProcessedSeq: 0,
                         lastScoreboardSeq: 0,
                         pendingCommentaryBySeq: {}
@@ -197,7 +237,10 @@ export default function App() {
                 }
 
                 const initialMatch = matchList.find((m) => m.id === targetId);
-                const history = await getBallsSince(targetId, 0, controller.signal);
+                const [history, resultsData] = await Promise.all([
+                    getBallsSince(targetId, 0, controller.signal),
+                    getMatchResults(targetId, 10, controller.signal).catch(() => [])
+                ]);
                 if (controller.signal.aborted) return;
 
                 const loadedBalls = Array.isArray(history?.balls)
@@ -206,10 +249,20 @@ export default function App() {
                 const latestSeq = loadedBalls.length > 0
                     ? loadedBalls[loadedBalls.length - 1].seq
                     : 0;
+                const initialCycle = Number.isInteger(initialMatch?.currentCycle) && initialMatch.currentCycle > 0
+                    ? initialMatch.currentCycle
+                    : 1;
+                const resolvedResults = resolveInitialResults(
+                    resultsData,
+                    initialCycle,
+                    Date.now(),
+                    RESULT_TRANSITION_DELAY_MS
+                );
 
                 stateRef.current = {
                     match: initialMatch,
                     balls: loadedBalls,
+                    activeCycle: initialCycle,
                     lastProcessedSeq: latestSeq,
                     lastScoreboardSeq: latestSeq,
                     pendingCommentaryBySeq: {}
@@ -217,7 +270,12 @@ export default function App() {
 
                 setSelectedMatchId(targetId);
                 setMatchData(initialMatch);
+                setActiveCycle(initialCycle);
                 setBalls(loadedBalls);
+                setActiveResult(resolvedResults.activeResult);
+                setRecentResults(resolvedResults.recentResults);
+                setCountdownDeadlineMs(resolvedResults.countdownDeadlineMs);
+                setNowMs(Date.now());
             } catch (err) {
                 if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;
                 setError("Unable to reach the live match server. Make sure the backend is running on port 8080.");
@@ -260,9 +318,9 @@ export default function App() {
         return () => controller.abort();
     }, [loading, error, selectedMatchId, reloadTick]);
 
-    // Load chat history whenever active match or explicit reload changes
+    // Load chat history whenever active match, active cycle, or explicit reload changes
     useEffect(() => {
-        const requestKey = buildChatLoadKey(selectedMatchId, reloadTick);
+        const requestKey = buildChatLoadKey(selectedMatchId, reloadTick, activeCycle);
         if (loading || error || !requestKey) {
             activeChatKeyRef.current = "";
             return;
@@ -276,7 +334,7 @@ export default function App() {
                     activeKey: activeChatKeyRef.current,
                     aborted: controller.signal.aborted
                 })) {
-                    setChatMessages(normalizeChatHistory(data));
+                    setChatMessages(normalizeChatHistory(data, stateRef.current.activeCycle));
                     setChatLoadError("");
                 }
             })
@@ -305,7 +363,7 @@ export default function App() {
                 activeChatKeyRef.current = "";
             }
         };
-    }, [loading, error, selectedMatchId, reloadTick]);
+    }, [loading, error, selectedMatchId, reloadTick, activeCycle]);
 
     // Load authenticated fan's predictions whenever match or user changes
     useEffect(() => {
@@ -353,8 +411,37 @@ export default function App() {
                     return;
                 }
 
+                if (event?.type === "match_result" && event.matchId === selectedMatchId) {
+                    const currentNow = Date.now();
+                    setActiveResult(event);
+                    setRecentResults((prev) => prev.filter((r) => r.cycle !== event.cycle));
+                    setCountdownDeadlineMs(currentNow + RESULT_TRANSITION_DELAY_MS);
+                    setNowMs(currentNow);
+                    return;
+                }
+
+                if (event?.type === "cycle_started" && event.matchId === selectedMatchId) {
+                    const cycleResult = applyCycleStartedEvent(stateRef.current, event, selectedMatchId);
+                    if (cycleResult.accepted) {
+                        stateRef.current = cycleResult.state;
+                        const finishedResult = activeResultRef.current;
+                        if (finishedResult) {
+                            setRecentResults((prev) => mergeMatchResults(prev, finishedResult));
+                        }
+                        setActiveResult(null);
+                        setCountdownDeadlineMs(0);
+                        setActiveCycle(cycleResult.state.activeCycle);
+                        setMatchData(cycleResult.state.match);
+                        setChatMessages([]);
+                        setChatLoadError("");
+                        setNewestSeq(null);
+                        setScorePulseKey((k) => k + 1);
+                    }
+                    return;
+                }
+
                 if (event?.type === "chat" && event.matchId === selectedMatchId) {
-                    setChatMessages((prev) => mergeChatMessage(prev, event, selectedMatchId));
+                    setChatMessages((prev) => mergeChatMessage(prev, event, selectedMatchId, stateRef.current.activeCycle));
                     return;
                 }
 
@@ -372,8 +459,20 @@ export default function App() {
                 const result = applyBallEvent(stateRef.current, event, selectedMatchId);
                 if (!result.accepted) return;
 
+                const previousCycle = stateRef.current.activeCycle;
                 stateRef.current = result.state;
                 setBalls(result.state.balls);
+                if (result.state.activeCycle !== previousCycle) {
+                    setActiveCycle(result.state.activeCycle);
+                    setChatMessages([]);
+                    setChatLoadError("");
+                    const finishedResult = activeResultRef.current;
+                    if (finishedResult) {
+                        setRecentResults((prev) => mergeMatchResults(prev, finishedResult));
+                    }
+                    setActiveResult(null);
+                    setCountdownDeadlineMs(0);
+                }
                 if (result.state.match) {
                     setMatchData(result.state.match);
                     setScorePulseKey((k) => k + 1);
@@ -400,13 +499,23 @@ export default function App() {
         };
     }, [loading, error, selectedMatchId, reloadTick, scheduleSingleMatchRefresh, refreshLeaderboard, refreshMyPredictions]);
 
-    const annotatedBalls = useMemo(
-        () => annotateBallsWithOverPositions(balls),
-        [balls]
+    const recentCycleAnnotatedBalls = useMemo(
+        () => annotateBallsWithOverPositions(filterBallsByCycle(balls, activeCycle)),
+        [balls, activeCycle]
     );
 
-    const latestBall = annotatedBalls.length > 0
-        ? annotatedBalls[annotatedBalls.length - 1]
+    const chaseState = useMemo(
+        () => computeChaseState({
+            match: matchData,
+            balls,
+            activeCycle,
+            activeResult
+        }),
+        [matchData, balls, activeCycle, activeResult]
+    );
+
+    const latestBall = recentCycleAnnotatedBalls.length > 0
+        ? recentCycleAnnotatedBalls[recentCycleAnnotatedBalls.length - 1]
         : null;
 
     const handleRetry = () => {
@@ -449,6 +558,9 @@ export default function App() {
                                     setLeaderboard([]);
                                     setChatMessages([]);
                                     setChatLoadError("");
+                                    setActiveResult(null);
+                                    setRecentResults([]);
+                                    setCountdownDeadlineMs(0);
                                 }}
                                 aria-pressed={m.id === selectedMatchId}
                             >
@@ -511,20 +623,28 @@ export default function App() {
                             </div>
                         )}
 
+                        <ResultBanner
+                            activeResult={activeResult}
+                            countdownSeconds={countdownSeconds}
+                            recentResults={recentResults}
+                        />
+
                         <ScoreboardCard
                             match={matchData}
                             latestBall={latestBall}
                             scorePulseKey={scorePulseKey}
                         />
 
+                        <RunChaseTracker chase={chaseState} />
+
                         <RecentBallsStrip
-                            annotatedBalls={annotatedBalls}
+                            annotatedBalls={recentCycleAnnotatedBalls}
                             newestSeq={newestSeq}
                         />
 
                         <PredictionsPanel
                             match={matchData}
-                            annotatedBalls={annotatedBalls}
+                            annotatedBalls={recentCycleAnnotatedBalls}
                             user={user}
                             predictions={predictions}
                             loadingPredictions={loadingPredictions}
@@ -560,12 +680,12 @@ export default function App() {
                             loadError={chatLoadError}
                             user={user}
                             onMessageSent={(saved) => {
-                                setChatMessages((prev) => mergeChatMessage(prev, saved, selectedMatchId));
+                                setChatMessages((prev) => mergeChatMessage(prev, saved, selectedMatchId, stateRef.current.activeCycle));
                             }}
                         />
 
                         <BallFeed
-                            annotatedBalls={annotatedBalls}
+                            annotatedBalls={recentCycleAnnotatedBalls}
                             newestSeq={newestSeq}
                         />
                     </>

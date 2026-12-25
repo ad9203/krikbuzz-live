@@ -6,6 +6,7 @@ import {
     MAX_OVERS_PER_INNINGS,
     findPredictionForOver,
     formatPredictionPoints,
+    formatPredictionStatus,
     getDefaultTargetOver,
     isTargetOverLocked
 } from "../utils/predictionState";
@@ -199,17 +200,21 @@ export default function PredictionsPanel({
                                             {p.status === "SETTLED" && (
                                                 <> • Actual: <strong>{p.actualRuns}</strong> ({p.actualBucket})</>
                                             )}
+                                            {" • "}
+                                            <span>{formatPredictionStatus(p)}</span>
                                         </span>
                                     </div>
                                     <span
                                         className={`pred-pts ${
-                                            p.status !== "SETTLED"
+                                            p.status === "PENDING"
                                                 ? "pts-pending"
-                                                : p.points === 10
-                                                    ? "pts-exact"
-                                                    : p.points === 3
-                                                        ? "pts-adjacent"
-                                                        : "pts-miss"
+                                                : p.status === "VOID"
+                                                    ? "pts-miss"
+                                                    : p.points === 10
+                                                        ? "pts-exact"
+                                                        : p.points === 3
+                                                            ? "pts-adjacent"
+                                                            : "pts-miss"
                                         }`}
                                     >
                                         {formatPredictionPoints(p)}

@@ -11,5 +11,6 @@ public record MatchResponse(
     Integer wickets,
     Integer legalBalls,
     String overs,
-    double runRate
+    double runRate,
+    Integer currentCycle
 ) {}

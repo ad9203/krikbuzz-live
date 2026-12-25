@@ -89,3 +89,30 @@ test("chatLoadedKey lifecycle handles initial load, match switch, reload, failur
     assert.equal(shouldApplyChatLoadResult({ requestKey: keyMatch2, activeKey: keyMatch2, aborted: true }), false);
     assert.equal(shouldApplyChatLoadResult({ requestKey: keyMatch2, activeKey: keyMatch2, aborted: false }), true);
 });
+
+test("chat state isolates messages by active cycle and reloads on cycle change", () => {
+    const c1Msg = { id: 1, matchId: "demo", cycle: 1, displayName: "Asha", text: "Cycle 1", createdAt: "t1" };
+    const c2Msg = { id: 2, matchId: "demo", cycle: 2, displayName: "Bala", text: "Cycle 2", createdAt: "t2" };
+
+    // History filtered to active cycle 2 excludes old cycle-1 message
+    const normalized = normalizeChatHistory([c1Msg, c2Msg], 2);
+    assert.equal(normalized.length, 1);
+    assert.equal(normalized[0].cycle, 2);
+    assert.equal(normalized[0].text, "Cycle 2");
+
+    // Live chat event from old cycle 1 is ignored while in cycle 2
+    const afterOld = mergeChatMessage(normalized, c1Msg, "demo", 2);
+    assert.equal(afterOld.length, 1);
+
+    // Live chat event for cycle 2 is accepted with cycle preserved
+    const c2Msg2 = { id: 3, matchId: "demo", cycle: 2, displayName: "Asha", text: "Go!", createdAt: "t3" };
+    const afterNew = mergeChatMessage(normalized, c2Msg2, "demo", 2);
+    assert.equal(afterNew.length, 2);
+    assert.equal(afterNew[1].cycle, 2);
+
+    // Cycle transition changes load key and triggers reload state
+    const k1 = buildChatLoadKey("demo", 0, 1);
+    const k2 = buildChatLoadKey("demo", 0, 2);
+    assert.notEqual(k1, k2);
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "demo", reloadTick: 0, chatLoadedKey: k1, activeCycle: 2 }), true);
+});

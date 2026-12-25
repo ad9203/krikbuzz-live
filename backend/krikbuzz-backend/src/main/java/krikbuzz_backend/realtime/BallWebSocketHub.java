@@ -91,7 +91,21 @@ public class BallWebSocketHub {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onBallCommitted(BallCommittedEvent committedEvent) {
+        if (committedEvent == null || committedEvent.event() == null) {
+            return;
+        }
+        String matchId = committedEvent.event().matchId();
+        // Enforce strict per-connection enqueue order on the single writer:
+        // 1. cycle_started (when rollover TX starts a new cycle)
+        // 2. type:"ball" (existing contract untouched)
+        // 3. match_result (strictly after the deciding ball)
+        if (committedEvent.cycleStarted() != null) {
+            broadcastControl(matchId, committedEvent.cycleStarted());
+        }
         broadcast(committedEvent.event());
+        if (committedEvent.matchResult() != null) {
+            broadcastControl(matchId, committedEvent.matchResult());
+        }
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

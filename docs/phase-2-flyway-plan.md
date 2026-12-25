@@ -78,3 +78,10 @@
    - Cloned Neon branch with existing `matches`/`balls`: baselines at `V1`, runs `V2`, preserves `demo` (`seq 1–4`, `7/0`, `0.4 ov`), and passes Hibernate `validate`.
 5. **Switch `ddl-auto` to `validate`**:
    - Only after Step 4 succeeds, change `spring.jpa.hibernate.ddl-auto=validate` in `application.properties` and remove `baseline-on-migrate=true` once all environments have `flyway_schema_history`.
+
+## Later-Phase Tables Added (Include in Flyway Baseline Cutover)
+- `predictions` (Phase 6 — `uk_prediction_match_cycle_innings_over_user`)
+- `chat_messages` (Phase 7 + Phase 8.4.3 — `cycle` integer NOT NULL DEFAULT 1, `fk_chat_match`, `fk_chat_user`, `idx_chat_match_created`, `idx_chat_match_cycle_created`)
+- `ball_commentary` (Phase 8.1 — `uk_ball_commentary_match_seq`, `fk_ball_commentary_match`, `idx_ball_commentary_match_status`, `idx_ball_commentary_status_claimed`)
+- `match_cycle_results` (Phase 8.4.2 — `uk_match_cycle_result_match_cycle`, `fk_match_cycle_result_match`, `idx_match_cycle_result_match_cycle_desc`, `idx_match_cycle_result_match_completed`)
+- `matches.current_cycle` (Phase 3) and `balls.cycle` (Phase 3)

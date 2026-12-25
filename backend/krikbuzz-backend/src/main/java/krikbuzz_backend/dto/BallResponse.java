@@ -15,5 +15,6 @@ public record BallResponse(
     boolean legalDelivery,
     String extraType,
     String commentary,
-    LocalDateTime createdAt
+    LocalDateTime createdAt,
+    Integer cycle
 ) {}

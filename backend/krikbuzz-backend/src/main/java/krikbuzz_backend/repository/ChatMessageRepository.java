@@ -8,4 +8,6 @@ import java.util.List;
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
 
     List<ChatMessage> findTop50ByMatchIdOrderByCreatedAtDescIdDesc(String matchId);
+
+    List<ChatMessage> findTop50ByMatchIdAndCycleOrderByCreatedAtDescIdDesc(String matchId, Integer cycle);
 }

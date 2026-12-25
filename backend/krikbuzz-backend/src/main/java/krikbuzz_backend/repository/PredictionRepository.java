@@ -24,6 +24,14 @@ public interface PredictionRepository extends JpaRepository<Prediction, Long> {
             PredictionStatus status
     );
 
+    List<Prediction> findByMatchIdAndCycleAndInningsAndOverNumberGreaterThanAndStatus(
+            String matchId,
+            Integer cycle,
+            Integer innings,
+            Integer overNumber,
+            PredictionStatus status
+    );
+
     List<Prediction> findByMatchIdAndUserIdOrderByCreatedAtDescIdDesc(
             String matchId,
             Long userId

@@ -8,6 +8,12 @@ import {
     annotateBallsWithOverPositions,
     applyBallEvent,
     applyCommentaryEvent,
+    applyCycleStartedEvent,
+    computeChaseState,
+    computeCountdownSeconds,
+    filterBallsByCycle,
+    mergeMatchResults,
+    resolveInitialResults,
     MAX_PENDING_COMMENTARY,
     computeReconnectDelayMs
 } from "./matchState.js";
@@ -209,4 +215,268 @@ test("applyCommentaryEvent ignores wrong match, invalid seq, blank text, and bou
     assert.equal(Object.keys(state.pendingCommentaryBySeq).length, MAX_PENDING_COMMENTARY);
     assert.equal(state.pendingCommentaryBySeq[1], undefined);
     assert.equal(state.pendingCommentaryBySeq[MAX_PENDING_COMMENTARY + 5], `Line ${MAX_PENDING_COMMENTARY + 5}`);
+});
+
+test("filterBallsByCycle isolates recent balls without altering global seq", () => {
+    const allBalls = [
+        { seq: 10, cycle: 1, innings: 2, totalRuns: 4 },
+        { seq: 11, cycle: 1, innings: 2, totalRuns: 6 },
+        { seq: 12, cycle: 2, innings: 1, totalRuns: 1 }
+    ];
+    assert.deepEqual(filterBallsByCycle(allBalls, 1).map((b) => b.seq), [10, 11]);
+    assert.deepEqual(filterBallsByCycle(allBalls, 2).map((b) => b.seq), [12]);
+    assert.deepEqual(filterBallsByCycle(allBalls, 3), []);
+    // Legacy ball objects without cycle default to cycle 1
+    assert.deepEqual(filterBallsByCycle([{ seq: 1, totalRuns: 1 }], 1).map((b) => b.seq), [1]);
+});
+
+test("applyCycleStartedEvent resets scoreboard and recent cycle while preserving global lastProcessedSeq", () => {
+    const state = {
+        match: {
+            id: "demo",
+            teamA: "India",
+            teamB: "Australia",
+            currentCycle: 1,
+            currentInnings: 2,
+            totalRuns: 166,
+            wickets: 4,
+            legalBalls: 110,
+            overs: "18.2",
+            runRate: 9.05
+        },
+        balls: [{ seq: 120, cycle: 1, innings: 2, totalRuns: 4 }],
+        activeCycle: 1,
+        lastProcessedSeq: 120,
+        lastScoreboardSeq: 120,
+        pendingCommentaryBySeq: {}
+    };
+
+    const res = applyCycleStartedEvent(
+        state,
+        { type: "cycle_started", matchId: "demo", cycle: 2, previousCycle: 1 },
+        "demo"
+    );
+    assert.equal(res.accepted, true);
+    assert.equal(res.state.activeCycle, 2);
+    assert.equal(res.state.lastProcessedSeq, 120);
+    assert.equal(res.state.lastScoreboardSeq, 120);
+    assert.equal(res.state.match.currentCycle, 2);
+    assert.equal(res.state.match.currentInnings, 1);
+    assert.equal(res.state.match.totalRuns, 0);
+    assert.equal(res.state.match.wickets, 0);
+    assert.equal(res.state.match.legalBalls, 0);
+    assert.equal(res.state.match.overs, "0.0");
+    assert.equal(res.state.match.runRate, 0);
+    assert.deepEqual(filterBallsByCycle(res.state.balls, res.state.activeCycle), []);
+
+    // Duplicate or stale cycle_started is ignored
+    assert.equal(
+        applyCycleStartedEvent(res.state, { type: "cycle_started", matchId: "demo", cycle: 2, previousCycle: 1 }, "demo").accepted,
+        false
+    );
+    // Next cycle-2 ball advances global seq monotonically
+    const ballRes = applyBallEvent(
+        res.state,
+        {
+            type: "ball",
+            matchId: "demo",
+            seq: 121,
+            cycle: 2,
+            innings: 1,
+            overNumber: 0,
+            totalRuns: 6,
+            legalDelivery: true,
+            scoreboard: { currentCycle: 2, currentInnings: 1, totalRuns: 6, wickets: 0, legalBalls: 1, overs: "0.1", runRate: 36.0 }
+        },
+        "demo"
+    );
+    assert.equal(ballRes.accepted, true);
+    assert.equal(ballRes.state.lastProcessedSeq, 121);
+    assert.deepEqual(filterBallsByCycle(ballRes.state.balls, ballRes.state.activeCycle).map((b) => b.seq), [121]);
+});
+
+test("resolveInitialResults and mergeMatchResults recover results safely without fabrication", () => {
+    // Empty API response produces NO fabricated banner or history
+    assert.deepEqual(resolveInitialResults([], 1, 10000), {
+        activeResult: null,
+        countdownDeadlineMs: 0,
+        recentResults: []
+    });
+
+    const c1 = { cycle: 1, resultSummary: "Australia won by 6 wickets", completedAt: "2026-12-25T10:00:00Z" };
+    const c2 = { cycle: 2, resultSummary: "India won by 10 runs", completedAt: "2026-12-25T10:05:00Z" };
+    const nowDuringDelay = Date.parse("2026-12-25T10:05:02Z");
+
+    // Current cycle matches latest persisted result -> active banner with 3s countdown left
+    const active = resolveInitialResults([c1, c2], 2, nowDuringDelay, 5000);
+    assert.equal(active.activeResult.cycle, 2);
+    assert.equal(computeCountdownSeconds(active.countdownDeadlineMs, nowDuringDelay), 3);
+    assert.deepEqual(active.recentResults.map((r) => r.cycle), [1]);
+
+    // Match already in cycle 3 -> both results appear in recent history, no active banner
+    const afterRollover = resolveInitialResults([c1, c2], 3, nowDuringDelay, 5000);
+    assert.equal(afterRollover.activeResult, null);
+    assert.equal(afterRollover.countdownDeadlineMs, 0);
+    assert.deepEqual(afterRollover.recentResults.map((r) => r.cycle), [2, 1]);
+
+    // mergeMatchResults deduplicates and orders DESC
+    assert.deepEqual(mergeMatchResults([c1], [c2, c1]).map((r) => r.cycle), [2, 1]);
+});
+
+test("commentary resets on cycle_started, ignores late old-cycle events, and accepts active-cycle events", () => {
+    const state = {
+        match: { id: "demo", teamA: "India", teamB: "Australia", currentCycle: 1, currentInnings: 2, totalRuns: 10, wickets: 0, legalBalls: 6 },
+        balls: [{ seq: 20, cycle: 1, innings: 2, overNumber: 0, totalRuns: 4, commentary: "Old static" }],
+        activeCycle: 1,
+        lastProcessedSeq: 20,
+        lastScoreboardSeq: 20,
+        pendingCommentaryBySeq: { 21: "Buffered stale cycle-1 commentary" }
+    };
+
+    const rollover = applyCycleStartedEvent(
+        state,
+        { type: "cycle_started", matchId: "demo", cycle: 2, previousCycle: 1 },
+        "demo"
+    );
+    assert.equal(rollover.accepted, true);
+    assert.equal(rollover.state.lastProcessedSeq, 20);
+    assert.deepEqual(filterBallsByCycle(rollover.state.balls, rollover.state.activeCycle), []);
+    assert.deepEqual(rollover.state.pendingCommentaryBySeq, {});
+
+    // Late cycle-1 commentary arriving after cycle 2 started MUST be ignored
+    const lateOld = applyCommentaryEvent(
+        rollover.state,
+        { type: "commentary", matchId: "demo", seq: 20, cycle: 1, commentary: "Late cycle-1 AI line" },
+        "demo"
+    );
+    assert.equal(lateOld.applied, false);
+    assert.equal(lateOld.buffered, false);
+
+    // Late buffered-style cycle-1 commentary for unseen seq MUST also be ignored
+    const lateUnseenOld = applyCommentaryEvent(
+        rollover.state,
+        { type: "commentary", matchId: "demo", seq: 21, cycle: 1, commentary: "Late unseen cycle-1 line" },
+        "demo"
+    );
+    assert.equal(lateUnseenOld.applied, false);
+    assert.deepEqual(lateUnseenOld.state.pendingCommentaryBySeq, {});
+
+    // New cycle-2 ball arrives with global seq=21, then cycle-2 AI commentary updates it cleanly
+    const c2Ball = applyBallEvent(
+        rollover.state,
+        {
+            type: "ball",
+            matchId: "demo",
+            seq: 21,
+            cycle: 2,
+            innings: 1,
+            overNumber: 0,
+            totalRuns: 6,
+            legalDelivery: true,
+            commentary: "SIX!",
+            scoreboard: { currentCycle: 2, currentInnings: 1, totalRuns: 6, wickets: 0, legalBalls: 1, overs: "0.1", runRate: 36.0 }
+        },
+        "demo"
+    );
+    assert.equal(c2Ball.state.lastProcessedSeq, 21);
+
+    const c2Commentary = applyCommentaryEvent(
+        c2Ball.state,
+        { type: "commentary", matchId: "demo", seq: 21, cycle: 2, commentary: "Launched over mid-wicket for six!" },
+        "demo"
+    );
+    assert.equal(c2Commentary.applied, true);
+    assert.equal(filterBallsByCycle(c2Commentary.state.balls, c2Commentary.state.activeCycle)[0].commentary, "Launched over mid-wicket for six!");
+    assert.equal(filterBallsByCycle(c2Commentary.state.balls, c2Commentary.state.activeCycle)[0].commentarySource, "ai");
+});
+
+test("computeChaseState handles active chase, extras, target reached, innings end, and refresh isolation", () => {
+    const balls = [
+        // Old cycle-1 innings-1 ball (must NOT leak into cycle-2 target)
+        { seq: 1, cycle: 1, innings: 1, totalRuns: 99 },
+        // Active cycle-2 innings-1 total = 120 -> target = 121
+        { seq: 10, cycle: 2, innings: 1, totalRuns: 80 },
+        { seq: 11, cycle: 2, innings: 1, totalRuns: 40 }
+    ];
+
+    // Hidden in first innings
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 1, totalRuns: 120, wickets: 5, legalBalls: 120 },
+            balls,
+            activeCycle: 2
+        }),
+        null
+    );
+
+    // Active second innings with legal deliveries + extras (e.g. 30 runs from 18 legal balls + wides/no-balls)
+    const active = computeChaseState({
+        match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 30, wickets: 1, legalBalls: 18, overs: "3.0" },
+        balls,
+        activeCycle: 2
+    });
+    assert.equal(active.target, 121);
+    assert.equal(active.runsNeeded, 91);
+    assert.equal(active.ballsRemaining, 102);
+    assert.equal(active.requiredRunRate.toFixed(2), (91 / (102 / 6.0)).toFixed(2));
+    assert.equal(active.innings2Runs, 30);
+    assert.equal(active.innings2Wickets, 1);
+
+    // Wide/no-ball adds 2 runs with same legalBalls (18) -> runsNeeded drops, ballsRemaining unchanged
+    const afterExtras = computeChaseState({
+        match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 32, wickets: 1, legalBalls: 18, overs: "3.0" },
+        balls,
+        activeCycle: 2
+    });
+    assert.equal(afterExtras.runsNeeded, 89);
+    assert.equal(afterExtras.ballsRemaining, 102);
+
+    // Target reached hides tracker immediately even before activeResult arrives (no 0/negative flash)
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 121, wickets: 4, legalBalls: 95 },
+            balls,
+            activeCycle: 2
+        }),
+        null
+    );
+
+    // Active result banner hides tracker
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 90, wickets: 4, legalBalls: 95 },
+            balls,
+            activeCycle: 2,
+            activeResult: { cycle: 2, resultSummary: "Done" }
+        }),
+        null
+    );
+
+    // All out (10 wickets) and 20 overs exhausted (120 legal balls) hide tracker
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 90, wickets: 10, legalBalls: 95 },
+            balls,
+            activeCycle: 2
+        }),
+        null
+    );
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 2, currentInnings: 2, totalRuns: 110, wickets: 6, legalBalls: 120 },
+            balls,
+            activeCycle: 2
+        }),
+        null
+    );
+
+    // Missing innings-1 balls never fabricates a target
+    assert.equal(
+        computeChaseState({
+            match: { id: "demo", teamB: "Australia", currentCycle: 3, currentInnings: 2, totalRuns: 10, wickets: 0, legalBalls: 6 },
+            balls,
+            activeCycle: 3
+        }),
+        null
+    );
 });

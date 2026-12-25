@@ -10,6 +10,10 @@ import java.time.LocalDateTime;
         @Index(
             name = "idx_chat_match_created",
             columnList = "match_id, created_at, id"
+        ),
+        @Index(
+            name = "idx_chat_match_cycle_created",
+            columnList = "match_id, cycle, created_at, id"
         )
     }
 )
@@ -44,6 +48,9 @@ public class ChatMessage {
     )
     private User user;
 
+    @Column(nullable = false, columnDefinition = "integer default 1")
+    private Integer cycle = 1;
+
     @Column(name = "display_name", nullable = false, length = 120)
     private String displayName;
 
@@ -57,7 +64,12 @@ public class ChatMessage {
     }
 
     public ChatMessage(String matchId, Long userId, String displayName, String text) {
+        this(matchId, 1, userId, displayName, text);
+    }
+
+    public ChatMessage(String matchId, Integer cycle, Long userId, String displayName, String text) {
         this.matchId = matchId;
+        this.cycle = cycle != null ? cycle : 1;
         this.userId = userId;
         this.displayName = displayName;
         this.text = text;
@@ -67,6 +79,9 @@ public class ChatMessage {
     public void beforeSave() {
         if (createdAt == null) {
             createdAt = LocalDateTime.now();
+        }
+        if (cycle == null) {
+            cycle = 1;
         }
     }
 
@@ -88,6 +103,14 @@ public class ChatMessage {
 
     public void setUserId(Long userId) {
         this.userId = userId;
+    }
+
+    public Integer getCycle() {
+        return cycle != null ? cycle : 1;
+    }
+
+    public void setCycle(Integer cycle) {
+        this.cycle = cycle != null ? cycle : 1;
     }
 
     public String getDisplayName() {

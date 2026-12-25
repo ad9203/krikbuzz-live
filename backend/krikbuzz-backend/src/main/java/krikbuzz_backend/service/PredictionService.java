@@ -7,6 +7,7 @@ import krikbuzz_backend.dto.PredictionUpdateMessage;
 import krikbuzz_backend.entity.*;
 import krikbuzz_backend.realtime.PredictionSettledEvent;
 import krikbuzz_backend.repository.BallRepository;
+import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
 import krikbuzz_backend.repository.PredictionRepository;
 import krikbuzz_backend.repository.UserRepository;
@@ -27,6 +28,7 @@ public class PredictionService {
 
     private final PredictionRepository predictionRepository;
     private final MatchRepository matchRepository;
+    private final MatchCycleResultRepository matchCycleResultRepository;
     private final BallRepository ballRepository;
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -35,12 +37,14 @@ public class PredictionService {
     public PredictionService(
             PredictionRepository predictionRepository,
             MatchRepository matchRepository,
+            MatchCycleResultRepository matchCycleResultRepository,
             BallRepository ballRepository,
             UserRepository userRepository,
             ApplicationEventPublisher eventPublisher,
             @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings) {
         this.predictionRepository = predictionRepository;
         this.matchRepository = matchRepository;
+        this.matchCycleResultRepository = matchCycleResultRepository;
         this.ballRepository = ballRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
@@ -79,9 +83,17 @@ public class PredictionService {
 
         int currentCycle = match.getCurrentCycle();
         int currentInnings = match.getCurrentInnings() != null ? match.getCurrentInnings() : 1;
+        int currentRuns = match.getTotalRuns() != null ? match.getTotalRuns() : 0;
         int currentWickets = match.getWickets() != null ? match.getWickets() : 0;
         int currentLegalBalls = match.getLegalBalls() != null ? match.getLegalBalls() : 0;
         int maxLegalBalls = oversPerInnings * BallScoringRules.BALLS_PER_OVER;
+
+        if (matchCycleResultRepository.existsByMatchIdAndCycle(matchId, currentCycle)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Predictions are locked: cycle " + currentCycle + " has already ended"
+            );
+        }
 
         if (targetInnings < currentInnings) {
             throw new ResponseStatusException(
@@ -91,9 +103,23 @@ public class PredictionService {
         }
 
         if (targetInnings == currentInnings) {
-            boolean inningsEnded = currentWickets >= BallScoringRules.MAX_WICKETS_PER_INNINGS
-                    || currentLegalBalls >= maxLegalBalls;
-            if (inningsEnded) {
+            Integer target = null;
+            if (currentInnings == BallScoringRules.MAX_INNINGS) {
+                BallRepository.InningsAggregate innings1Agg = ballRepository.summarizeInnings(matchId, currentCycle, 1);
+                if (innings1Agg.ballCount() > 0) {
+                    target = Math.toIntExact(innings1Agg.runs()) + 1;
+                }
+            }
+            MatchResultCalculator.InningsCompletion completion = MatchResultCalculator.evaluateCompletion(
+                    currentInnings, currentRuns, currentWickets, currentLegalBalls, maxLegalBalls, target
+            );
+            if (completion.targetReached()) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Predictions are locked: target has been reached"
+                );
+            }
+            if (completion.inningsEnded()) {
                 throw new ResponseStatusException(
                         HttpStatus.CONFLICT,
                         "Predictions are locked: innings " + targetInnings + " has already ended"
@@ -187,6 +213,31 @@ public class PredictionService {
         return settledCount;
     }
 
+    /**
+     * Idempotently marks PENDING predictions for unplayed future overs in an ended innings as VOID.
+     * Caller should hold the match lock transaction alongside ball persistence.
+     */
+    @Transactional
+    public int voidUnplayedOvers(String matchId, int cycle, int innings, int lastPlayedOver) {
+        List<Prediction> unplayed = predictionRepository
+                .findByMatchIdAndCycleAndInningsAndOverNumberGreaterThanAndStatus(
+                        matchId, cycle, innings, lastPlayedOver, PredictionStatus.PENDING
+                );
+        if (unplayed.isEmpty()) {
+            return 0;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (Prediction prediction : unplayed) {
+            prediction.setStatus(PredictionStatus.VOID);
+            prediction.setPoints(0);
+            prediction.setActualRuns(null);
+            prediction.setActualBucket(null);
+            prediction.setSettledAt(now);
+        }
+        predictionRepository.saveAllAndFlush(unplayed);
+        return unplayed.size();
+    }
+
     @Transactional(readOnly = true)
     public List<PredictionResponse> getMyPredictions(String matchId, Long userId) {
         if (!matchRepository.existsById(matchId)) {
@@ -212,6 +263,9 @@ public class PredictionService {
 
         Map<Long, UserStats> statsByUser = new HashMap<>();
         for (Prediction p : predictions) {
+            if (p.getStatus() == PredictionStatus.VOID) {
+                continue;
+            }
             UserStats stats = statsByUser.computeIfAbsent(p.getUserId(), id -> new UserStats());
             stats.predictionsCount++;
             if (p.getStatus() == PredictionStatus.SETTLED) {

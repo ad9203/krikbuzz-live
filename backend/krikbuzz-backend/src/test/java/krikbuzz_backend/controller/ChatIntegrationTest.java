@@ -132,6 +132,9 @@ class ChatIntegrationTest {
     private MatchRepository matchRepository;
 
     @Autowired
+    private MatchCycleResultRepository resultRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -177,6 +180,7 @@ class ChatIntegrationTest {
     }
 
     private void cleanDb() {
+        resultRepository.deleteAll();
         chatMessageRepository.deleteAll();
         predictionRepository.deleteAll();
         auditRepository.deleteAll();
@@ -416,6 +420,68 @@ class ChatIntegrationTest {
         assertEquals(1, count429, "Expected exactly 1 request to be rate-limited with 429, got: " + statuses);
         verify(moderationService, times(5)).moderate(anyString());
         assertEquals(0, chatMessageRepository.count());
+    }
+
+    @Test
+    void chatIsScopedToCyclePreservesHistoryAndRejectsCompletedCycleSubmissions() throws Exception {
+        ChatWsClient client = connectWs();
+        try {
+            // 1. Message in cycle 1 -> 201 with cycle=1
+            mockMvc.perform(post("/api/matches/demo/chat")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + fanToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Cycle 1 cheer!\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.cycle").value(1))
+                    .andExpect(jsonPath("$.userId").doesNotExist());
+
+            assertTrue(client.awaitChat(1, 5, TimeUnit.SECONDS));
+            assertEquals(1, client.chatMessages.get(0).get("cycle").asInt());
+
+            // 2. Complete cycle 1 (innings 1: 3 runs all out -> innings 2: 4 runs wins)
+            ballService.createBall("demo", new CreateBallRequest(1, 0, 3, 0, false, true, null, "3"));
+            for (int i = 0; i < 10; i++) {
+                ballService.createBall("demo", new CreateBallRequest(1, (1 + i) / 6, 0, 0, true, true, null, "W"));
+            }
+            ballService.createBall("demo", new CreateBallRequest(2, 0, 4, 0, false, true, null, "Win"));
+
+            // 3. Submitting chat to completed cycle 1 returns 409 WITHOUT calling moderation
+            reset(moderationService);
+            when(moderationService.moderate(anyString())).thenReturn(ModerationResult.allow());
+            mockMvc.perform(post("/api/matches/demo/chat")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + fanToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Too late\"}"))
+                    .andExpect(status().isConflict());
+            verify(moderationService, never()).moderate(anyString());
+
+            // 4. Roll over to cycle 2 -> GET chat returns [] while cycle-1 message remains in DB
+            ballService.createSimulatedBall(
+                    "demo", 20, s -> new CreateBallRequest(s.innings(), s.overNumber(), 1, 0, false, true, null, "C2")
+            );
+            mockMvc.perform(get("/api/matches/demo/chat"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(0));
+            assertEquals(1, chatMessageRepository.count());
+            assertEquals(1, chatMessageRepository.findAll().get(0).getCycle());
+
+            // 5. Post in cycle 2 -> 201 with cycle=2; GET returns only cycle-2 message
+            mockMvc.perform(post("/api/matches/demo/chat")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + fanToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Cycle 2 cheer!\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.cycle").value(2));
+
+            mockMvc.perform(get("/api/matches/demo/chat"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].cycle").value(2))
+                    .andExpect(jsonPath("$[0].text").value("Cycle 2 cheer!"));
+            assertEquals(2, chatMessageRepository.count());
+        } finally {
+            client.close();
+        }
     }
 
     private ChatWsClient connectWs() throws Exception {

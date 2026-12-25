@@ -4,6 +4,7 @@ import krikbuzz_backend.dto.CreateBallRequest;
 import krikbuzz_backend.entity.Ball;
 import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.repository.BallRepository;
+import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,10 +39,14 @@ class BallServiceIntegrationTest {
     private BallRepository ballRepository;
 
     @Autowired
+    private MatchCycleResultRepository resultRepository;
+
+    @Autowired
     private TransactionTemplate transactionTemplate;
 
     @BeforeEach
     void setUp() {
+        resultRepository.deleteAll();
         ballRepository.deleteAll();
         matchRepository.deleteAll();
         matchRepository.save(new Match("t1", "India", "Australia"));

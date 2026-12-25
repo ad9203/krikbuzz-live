@@ -3,6 +3,8 @@ package krikbuzz_backend.simulator;
 import jakarta.annotation.PreDestroy;
 import krikbuzz_backend.dto.BallResponse;
 import krikbuzz_backend.entity.Match;
+import krikbuzz_backend.entity.MatchCycleResult;
+import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
 import krikbuzz_backend.service.BallScoringRules;
 import krikbuzz_backend.service.BallService;
@@ -14,14 +16,19 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,11 +53,14 @@ public class DemoSimulatorService {
 
     private final BallService ballService;
     private final MatchRepository matchRepository;
+    private final MatchCycleResultRepository matchCycleResultRepository;
     private final BallEventGenerator generator;
     private final String demoMatchId;
     private final long intervalMs;
     private final int oversPerInnings;
     private final boolean enabled;
+    private volatile long cycleTransitionDelayMs;
+    private volatile Clock clock = Clock.systemUTC();
 
     private final ScheduledExecutorService executor;
     private final Object lifecycleLock = new Object();
@@ -61,6 +71,8 @@ public class DemoSimulatorService {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong generatedCount = new AtomicLong(0);
     private final AtomicLong errorCount = new AtomicLong(0);
+    private final AtomicLong nextCycleAllowedAtMs = new AtomicLong(0L);
+    private final AtomicInteger transitionPendingCycle = new AtomicInteger(0);
     private final AtomicReference<Instant> lastTickAt = new AtomicReference<>();
     private final AtomicReference<String> lastError = new AtomicReference<>();
     private final AtomicReference<Runnable> tickOverrideForTests = new AtomicReference<>();
@@ -73,18 +85,22 @@ public class DemoSimulatorService {
     public DemoSimulatorService(
             BallService ballService,
             MatchRepository matchRepository,
+            MatchCycleResultRepository matchCycleResultRepository,
             BallEventGenerator generator,
             @Value("${app.simulator.match-id:demo}") String demoMatchId,
             @Value("${app.simulator.interval-ms:2500}") long intervalMs,
             @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings,
-            @Value("${app.simulator.enabled:true}") boolean enabled) {
+            @Value("${app.simulator.enabled:true}") boolean enabled,
+            @Value("${app.simulator.cycle-transition-delay-ms:5000}") long cycleTransitionDelayMs) {
         this.ballService = ballService;
         this.matchRepository = matchRepository;
+        this.matchCycleResultRepository = matchCycleResultRepository;
         this.generator = generator;
         this.demoMatchId = demoMatchId;
         this.intervalMs = Math.max(50L, intervalMs);
         this.oversPerInnings = Math.max(1, oversPerInnings);
         this.enabled = enabled;
+        this.cycleTransitionDelayMs = Math.max(0L, cycleTransitionDelayMs);
         this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "demo-match-simulator");
             t.setDaemon(true);
@@ -166,6 +182,8 @@ public class DemoSimulatorService {
 
     /**
      * Generates and persists a single simulated ball synchronously.
+     * Manual step intentionally bypasses the automatic cycle-transition cooldown
+     * so operators can advance immediately when desired.
      */
     public BallResponse step() {
         BallResponse response = ballService.createSimulatedBall(
@@ -174,9 +192,20 @@ public class DemoSimulatorService {
                 state -> generator.nextDelivery(state.innings(), state.overNumber())
         );
         generatedCount.incrementAndGet();
-        lastTickAt.set(Instant.now());
+        lastTickAt.set(clock.instant());
         lastError.set(null);
+        // If step() rolled over into a new cycle or completed the active cycle, update transition gate.
+        refreshTransitionGateAfterStep(response.cycle());
         return response;
+    }
+
+    public boolean isTransitionPending() {
+        long deadline = nextCycleAllowedAtMs.get();
+        return deadline > 0L && clock.millis() < deadline;
+    }
+
+    public long getCycleTransitionDelayMs() {
+        return cycleTransitionDelayMs;
     }
 
     public Map<String, Object> buildStatus(String matchId, String action, BallResponse lastBall) {
@@ -187,12 +216,18 @@ public class DemoSimulatorService {
         int wickets = match.getWickets() != null ? match.getWickets() : 0;
         int legalBalls = match.getLegalBalls() != null ? match.getLegalBalls() : 0;
 
+        long deadline = nextCycleAllowedAtMs.get();
+        boolean transitionPending = matchId.equals(demoMatchId) && deadline > 0L && clock.millis() < deadline;
+
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("matchId", matchId);
         status.put("action", action);
         status.put("enabled", enabled);
         status.put("running", matchId.equals(demoMatchId) && isRunning());
         status.put("tickInProgress", matchId.equals(demoMatchId) && isTickInProgress());
+        status.put("transitionPending", transitionPending);
+        status.put("nextCycleAt", transitionPending ? Instant.ofEpochMilli(deadline).toString() : null);
+        status.put("cycleTransitionDelayMs", cycleTransitionDelayMs);
         status.put("intervalMs", intervalMs);
         status.put("oversPerInnings", oversPerInnings);
         status.put("currentCycle", match.getCurrentCycle());
@@ -231,6 +266,26 @@ public class DemoSimulatorService {
         tickOverrideForTests.set(override);
     }
 
+    void setCycleTransitionDelayMsForTests(long delayMs) {
+        this.cycleTransitionDelayMs = Math.max(0L, delayMs);
+    }
+
+    void setClockForTests(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    void resetTransitionStateForTests() {
+        nextCycleAllowedAtMs.set(0L);
+        transitionPendingCycle.set(0);
+    }
+
+    void executeScheduledTickForTests() {
+        synchronized (tickMonitor) {
+            stopRequested = false;
+        }
+        safeTick();
+    }
+
     private void safeTick() {
         synchronized (tickMonitor) {
             if (stopRequested) {
@@ -244,9 +299,15 @@ public class DemoSimulatorService {
             if (override != null) {
                 override.run();
                 generatedCount.incrementAndGet();
-                lastTickAt.set(Instant.now());
+                lastTickAt.set(clock.instant());
                 return;
             }
+
+            // Non-blocking transition gate: never sleep the scheduler thread or hold DB locks.
+            if (shouldHoldForCycleTransition()) {
+                return;
+            }
+
             step();
         } catch (Exception ex) {
             errorCount.incrementAndGet();
@@ -258,6 +319,75 @@ public class DemoSimulatorService {
                 tickMonitor.notifyAll();
             }
         }
+    }
+
+    private boolean shouldHoldForCycleTransition() {
+        long delayMs = cycleTransitionDelayMs;
+        if (delayMs <= 0L) {
+            clearTransitionWait();
+            return false;
+        }
+
+        long nowMs = clock.millis();
+        long deadline = nextCycleAllowedAtMs.get();
+        if (deadline > 0L) {
+            if (nowMs < deadline) {
+                return true;
+            }
+            clearTransitionWait();
+            return false;
+        }
+
+        // Restart recovery: if the match is currently sitting on a completed cycle result,
+        // wait out only the remaining portion of cycleTransitionDelayMs without sleeping.
+        Optional<Match> matchOpt = matchRepository.findById(demoMatchId);
+        if (matchOpt.isEmpty()) {
+            return false;
+        }
+        int activeCycle = matchOpt.get().getCurrentCycle();
+        Optional<MatchCycleResult> resultOpt = matchCycleResultRepository.findByMatchIdAndCycle(demoMatchId, activeCycle);
+        if (resultOpt.isEmpty()) {
+            return false;
+        }
+        Instant completedAt = resultOpt.get().getCompletedAt()
+                .atZone(ZoneId.systemDefault())
+                .toInstant();
+        long elapsedMs = Math.max(0L, Duration.between(completedAt, clock.instant()).toMillis());
+        long remainingMs = delayMs - elapsedMs;
+        if (remainingMs > 0L) {
+            if (transitionPendingCycle.compareAndSet(0, activeCycle)) {
+                nextCycleAllowedAtMs.set(nowMs + remainingMs);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void refreshTransitionGateAfterStep(Integer ballCycle) {
+        long delayMs = cycleTransitionDelayMs;
+        if (delayMs <= 0L || ballCycle == null) {
+            clearTransitionWait();
+            return;
+        }
+        int pendingCycle = transitionPendingCycle.get();
+        if (pendingCycle > 0 && ballCycle > pendingCycle) {
+            // Cycle rollover completed; clear the gate cleanly.
+            clearTransitionWait();
+            return;
+        }
+        // Only start the delay once for the cycle whose deciding delivery just committed.
+        if (matchCycleResultRepository.existsByMatchIdAndCycle(demoMatchId, ballCycle)) {
+            if (transitionPendingCycle.compareAndSet(0, ballCycle) || pendingCycle == ballCycle) {
+                nextCycleAllowedAtMs.compareAndSet(0L, clock.millis() + delayMs);
+                log.info("Cycle {} completed for match '{}'; holding next cycle for {} ms.",
+                        ballCycle, demoMatchId, delayMs);
+            }
+        }
+    }
+
+    private void clearTransitionWait() {
+        nextCycleAllowedAtMs.set(0L);
+        transitionPendingCycle.set(0);
     }
 
     private void waitForActiveTickLocked() {

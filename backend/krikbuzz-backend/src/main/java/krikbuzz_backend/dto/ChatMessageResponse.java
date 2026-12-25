@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 public record ChatMessageResponse(
         Long id,
         String matchId,
+        Integer cycle,
         String displayName,
         String text,
         LocalDateTime createdAt
@@ -19,6 +20,7 @@ public record ChatMessageResponse(
         return new ChatMessageResponse(
                 entity.getId(),
                 entity.getMatchId(),
+                entity.getCycle(),
                 entity.getDisplayName(),
                 entity.getText(),
                 entity.getCreatedAt()

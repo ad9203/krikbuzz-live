@@ -42,6 +42,9 @@ class ChatMessageRepositoryTest {
     private MatchRepository matchRepository;
 
     @Autowired
+    private MatchCycleResultRepository resultRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     private User fan;
@@ -60,6 +63,7 @@ class ChatMessageRepositoryTest {
     }
 
     private void cleanDb() {
+        resultRepository.deleteAll();
         chatMessageRepository.deleteAll();
         predictionRepository.deleteAll();
         auditRepository.deleteAll();
@@ -96,5 +100,20 @@ class ChatMessageRepositoryTest {
                 DataIntegrityViolationException.class,
                 () -> chatMessageRepository.saveAndFlush(new ChatMessage("demo", 999999L, "Ghost", "Hi"))
         );
+    }
+
+    @Test
+    void preservesPreviousCycleMessagesWhileScopingHistoryToCurrentCycle() {
+        chatMessageRepository.saveAndFlush(new ChatMessage("demo", 1, fan.getId(), fan.getName(), "Old cycle"));
+        Match match = matchRepository.findById("demo").orElseThrow();
+        match.setCurrentCycle(2);
+        matchRepository.saveAndFlush(match);
+        chatMessageRepository.saveAndFlush(new ChatMessage("demo", 2, fan.getId(), fan.getName(), "New cycle"));
+
+        List<ChatMessageResponse> activeHistory = chatPersistenceService.getRecentMessages("demo");
+        assertEquals(1, activeHistory.size());
+        assertEquals(2, activeHistory.get(0).cycle());
+        assertEquals("New cycle", activeHistory.get(0).text());
+        assertEquals(2, chatMessageRepository.count());
     }
 }

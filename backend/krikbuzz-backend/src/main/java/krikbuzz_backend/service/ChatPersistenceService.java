@@ -3,8 +3,10 @@ package krikbuzz_backend.service;
 import krikbuzz_backend.dto.ChatEventMessage;
 import krikbuzz_backend.dto.ChatMessageResponse;
 import krikbuzz_backend.entity.ChatMessage;
+import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.realtime.ChatMessageCommittedEvent;
 import krikbuzz_backend.repository.ChatMessageRepository;
+import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -25,14 +27,17 @@ public class ChatPersistenceService {
 
     private final ChatMessageRepository chatMessageRepository;
     private final MatchRepository matchRepository;
+    private final MatchCycleResultRepository matchCycleResultRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     public ChatPersistenceService(
             ChatMessageRepository chatMessageRepository,
             MatchRepository matchRepository,
+            MatchCycleResultRepository matchCycleResultRepository,
             ApplicationEventPublisher eventPublisher) {
         this.chatMessageRepository = chatMessageRepository;
         this.matchRepository = matchRepository;
+        this.matchCycleResultRepository = matchCycleResultRepository;
         this.eventPublisher = eventPublisher;
     }
 
@@ -43,11 +48,31 @@ public class ChatPersistenceService {
         }
     }
 
+    /**
+     * Validates the match exists and returns its active cycle if that cycle is still open.
+     * Rejects chat submissions targeting a completed cycle with HTTP 409.
+     */
+    @Transactional(readOnly = true)
+    public int requireActiveCycleForChat(String matchId) {
+        Match match = matchRepository.findById(matchId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Match not found"));
+        int currentCycle = match.getCurrentCycle();
+        if (matchCycleResultRepository.existsByMatchIdAndCycle(matchId, currentCycle)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This match cycle has ended. Please wait for the next cycle to chat."
+            );
+        }
+        return currentCycle;
+    }
+
     @Transactional(readOnly = true)
     public List<ChatMessageResponse> getRecentMessages(String matchId) {
-        requireMatchExists(matchId);
+        Match match = matchRepository.findById(matchId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Match not found"));
+        int currentCycle = match.getCurrentCycle();
         List<ChatMessage> newestFirst = new ArrayList<>(
-                chatMessageRepository.findTop50ByMatchIdOrderByCreatedAtDescIdDesc(matchId)
+                chatMessageRepository.findTop50ByMatchIdAndCycleOrderByCreatedAtDescIdDesc(matchId, currentCycle)
         );
         // Reverse so callers receive the 50 most recent messages in chronological (oldest-first) order.
         Collections.reverse(newestFirst);
@@ -57,9 +82,25 @@ public class ChatPersistenceService {
     }
 
     @Transactional
-    public ChatMessage saveApprovedMessage(String matchId, Long userId, String displayName, String text) {
-        requireMatchExists(matchId);
-        ChatMessage saved = chatMessageRepository.saveAndFlush(new ChatMessage(matchId, userId, displayName, text));
+    public ChatMessage saveApprovedMessage(
+            String matchId,
+            int expectedCycle,
+            Long userId,
+            String displayName,
+            String text) {
+        // Short pessimistic lock only for persistence (never held during external AI moderation).
+        Match match = matchRepository.findByIdForUpdate(matchId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Match not found"));
+        int currentCycle = match.getCurrentCycle();
+        if (currentCycle != expectedCycle || matchCycleResultRepository.existsByMatchIdAndCycle(matchId, currentCycle)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This match cycle has ended. Please post in the new cycle."
+            );
+        }
+        ChatMessage saved = chatMessageRepository.saveAndFlush(
+                new ChatMessage(matchId, currentCycle, userId, displayName, text)
+        );
         eventPublisher.publishEvent(new ChatMessageCommittedEvent(ChatEventMessage.fromEntity(saved)));
         return saved;
     }

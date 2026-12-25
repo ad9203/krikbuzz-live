@@ -58,12 +58,15 @@ public class ChatService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only FAN users can post chat messages");
         }
 
-        // 1. Short read-only check that the target match exists
+        // 1. Short read-only check that the target match exists and its current cycle is open
+        int activeCycle;
         try {
-            persistenceService.requireMatchExists(matchId);
+            activeCycle = persistenceService.requireActiveCycleForChat(matchId);
         } catch (ResponseStatusException ex) {
             if (ex.getStatusCode() == HttpStatus.NOT_FOUND) {
                 log.info("Chat request: auth=authenticated_fan httpResult=404_not_found");
+            } else if (ex.getStatusCode() == HttpStatus.CONFLICT) {
+                log.info("Chat request: auth=authenticated_fan httpResult=409_cycle_completed");
             }
             throw ex;
         }
@@ -108,6 +111,7 @@ public class ChatService {
         // 4. Short transaction to persist approved message and publish AFTER_COMMIT WebSocket event
         ChatMessage saved = persistenceService.saveApprovedMessage(
                 matchId,
+                activeCycle,
                 actor.id(),
                 actor.name(),
                 request.text()

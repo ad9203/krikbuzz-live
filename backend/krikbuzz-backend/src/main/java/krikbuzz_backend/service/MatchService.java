@@ -115,7 +115,8 @@ public class MatchService {
                 wickets,
                 legalBalls,
                 BallScoringRules.formatOvers(legalBalls),
-                BallScoringRules.calculateRunRate(totalRuns, legalBalls)
+                BallScoringRules.calculateRunRate(totalRuns, legalBalls),
+                match.getCurrentCycle()
         );
     }
 }

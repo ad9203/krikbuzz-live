@@ -12,6 +12,7 @@ public record ChatEventMessage(
         String type,
         Long id,
         String matchId,
+        Integer cycle,
         String displayName,
         String text,
         LocalDateTime createdAt
@@ -21,6 +22,7 @@ public record ChatEventMessage(
                 "chat",
                 entity.getId(),
                 entity.getMatchId(),
+                entity.getCycle(),
                 entity.getDisplayName(),
                 entity.getText(),
                 entity.getCreatedAt()

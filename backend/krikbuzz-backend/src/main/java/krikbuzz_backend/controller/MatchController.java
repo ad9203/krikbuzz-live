@@ -1,7 +1,9 @@
 package krikbuzz_backend.controller;
 
 import krikbuzz_backend.dto.BallResponse;
+import krikbuzz_backend.dto.MatchCycleResultResponse;
 import krikbuzz_backend.dto.MatchResponse;
+import krikbuzz_backend.service.BallService;
 import krikbuzz_backend.service.MatchService;
 import krikbuzz_backend.simulator.DemoSimulatorService;
 import org.springframework.http.HttpStatus;
@@ -18,16 +20,28 @@ import java.util.Map;
 public class MatchController {
 
     private final MatchService matchService;
+    private final BallService ballService;
     private final DemoSimulatorService simulatorService;
 
-    public MatchController(MatchService matchService, DemoSimulatorService simulatorService) {
+    public MatchController(
+            MatchService matchService,
+            BallService ballService,
+            DemoSimulatorService simulatorService) {
         this.matchService = matchService;
+        this.ballService = ballService;
         this.simulatorService = simulatorService;
     }
 
     @GetMapping
     public List<MatchResponse> getAllMatches() {
         return matchService.getAllMatches();
+    }
+
+    @GetMapping("/{matchId}/results")
+    public List<MatchCycleResultResponse> getCycleResults(
+            @PathVariable String matchId,
+            @RequestParam(defaultValue = "20") int limit) {
+        return ballService.getCycleResults(matchId, limit);
     }
 
     /**
