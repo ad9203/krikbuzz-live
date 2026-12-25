@@ -19,6 +19,7 @@ import RecentBallsStrip from "./components/RecentBallsStrip";
 import PredictionsPanel from "./components/PredictionsPanel";
 import LeaderboardCard from "./components/LeaderboardCard";
 import FanChatPanel from "./components/FanChatPanel";
+import AskMatchPanel from "./components/AskMatchPanel";
 import BallFeed from "./components/BallFeed";
 import "./App.css";
 
@@ -505,6 +506,12 @@ export default function App() {
                             loading={loadingLeaderboard}
                             error={leaderboardError}
                             currentUserId={user?.id ?? null}
+                        />
+
+                        <AskMatchPanel
+                            key={selectedMatchId}
+                            matchId={selectedMatchId}
+                            user={user}
                         />
 
                         <FanChatPanel

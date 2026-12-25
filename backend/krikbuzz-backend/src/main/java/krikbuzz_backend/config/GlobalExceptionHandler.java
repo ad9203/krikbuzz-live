@@ -1,6 +1,7 @@
 package krikbuzz_backend.config;
 
 import jakarta.servlet.http.HttpServletRequest;
+import krikbuzz_backend.ask.AskUnavailableException;
 import krikbuzz_backend.moderation.ModerationUnavailableException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -54,6 +55,18 @@ public class GlobalExceptionHandler {
                 HttpStatus.SERVICE_UNAVAILABLE.value(),
                 "Service Unavailable",
                 ex.getMessage() != null ? ex.getMessage() : "Chat moderation service is unavailable",
+                request.getRequestURI()
+        );
+    }
+
+    @ExceptionHandler(AskUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleAskUnavailable(
+            AskUnavailableException ex,
+            HttpServletRequest request) {
+        return build(
+                HttpStatus.SERVICE_UNAVAILABLE.value(),
+                "Service Unavailable",
+                ex.getMessage() != null ? ex.getMessage() : "Ask the Match service is unavailable",
                 request.getRequestURI()
         );
     }

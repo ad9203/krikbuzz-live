@@ -63,6 +63,8 @@ public class SecurityConfig {
                 .authenticationEntryPoint((request, response, authException) -> {
                     if (isChatPost(request.getMethod(), request.getRequestURI())) {
                         log.info("Chat request: auth=anonymous httpResult=401_unauthorized");
+                    } else if (isAskPost(request.getMethod(), request.getRequestURI())) {
+                        log.info("Ask request: auth=anonymous httpResult=401_unauthorized");
                     }
                     writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized",
                         "Authentication required", request.getRequestURI());
@@ -70,6 +72,8 @@ public class SecurityConfig {
                 .accessDeniedHandler((request, response, accessDeniedException) -> {
                     if (isChatPost(request.getMethod(), request.getRequestURI())) {
                         log.info("Chat request: auth=authenticated_non_fan httpResult=403_forbidden");
+                    } else if (isAskPost(request.getMethod(), request.getRequestURI())) {
+                        log.info("Ask request: auth=authenticated_non_fan httpResult=403_forbidden");
                     }
                     writeError(response, HttpServletResponse.SC_FORBIDDEN, "Forbidden",
                         "Access denied", request.getRequestURI());
@@ -86,6 +90,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/predictions").hasRole("FAN")
                 .requestMatchers(HttpMethod.GET, "/api/matches/*/predictions/me").hasRole("FAN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/chat").hasRole("FAN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/ask").hasRole("FAN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/simulate").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/matches/*/balls").hasRole("ADMIN")
                 .anyRequest().authenticated()
@@ -119,6 +124,13 @@ public class SecurityConfig {
                 && uri != null
                 && uri.startsWith("/api/matches/")
                 && uri.endsWith("/chat");
+    }
+
+    private static boolean isAskPost(String method, String uri) {
+        return HttpMethod.POST.matches(method)
+                && uri != null
+                && uri.startsWith("/api/matches/")
+                && uri.endsWith("/ask");
     }
 
     private void writeError(
