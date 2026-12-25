@@ -78,7 +78,7 @@ export default function PredictionsPanel({
     const recentPredictions = predictions.slice(0, 6);
 
     return (
-        <section className="panel predictions-panel" aria-label="Over predictions">
+        <section id="auth-section" className="panel predictions-panel" aria-label="Over predictions">
             <div className="panel-header">
                 <h3 className="panel-title-icon">
                     <Target size={16} aria-hidden="true" />

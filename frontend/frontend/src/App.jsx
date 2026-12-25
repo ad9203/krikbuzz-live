@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, AlertTriangle, Radio } from "lucide-react";
+import { RefreshCw, AlertTriangle, Radio, ShieldCheck, LogIn } from "lucide-react";
 import { getAllMatches, getBallsSince, getMatchResults } from "./services/matchService";
 import { getAuthToken } from "./services/api";
 import { getMe, logout as authLogout } from "./services/authService";
@@ -26,6 +26,7 @@ import {
     normalizeChatHistory,
     shouldApplyChatLoadResult
 } from "./utils/chatState";
+import { canAccessAdminDashboard } from "./utils/adminState";
 import ConnectionBadge from "./components/ConnectionBadge";
 import ResultBanner from "./components/ResultBanner";
 import ScoreboardCard from "./components/ScoreboardCard";
@@ -35,6 +36,7 @@ import PredictionsPanel from "./components/PredictionsPanel";
 import LeaderboardCard from "./components/LeaderboardCard";
 import FanChatPanel from "./components/FanChatPanel";
 import AskMatchPanel from "./components/AskMatchPanel";
+import AdminDashboard from "./components/AdminDashboard";
 import BallFeed from "./components/BallFeed";
 import "./App.css";
 
@@ -57,6 +59,8 @@ export default function App() {
     const [reloadTick, setReloadTick] = useState(0);
 
     const [user, setUser] = useState(null);
+    const [activeView, setActiveView] = useState("live");
+    const [adminNotice, setAdminNotice] = useState("");
     const [predictions, setPredictions] = useState([]);
     const [loadingPredictions, setLoadingPredictions] = useState(false);
     const [leaderboard, setLeaderboard] = useState([]);
@@ -526,6 +530,41 @@ export default function App() {
         socketRef.current?.reconnectNow();
     };
 
+    const isAdmin = canAccessAdminDashboard(user);
+    const showingAdmin = activeView === "admin" && isAdmin;
+
+    const scrollToSignIn = () => {
+        setActiveView("live");
+        window.setTimeout(() => {
+            const el = document.getElementById("auth-section");
+            if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+        }, 0);
+    };
+
+    const handleAdminUnauthorized = useCallback((message) => {
+        authLogout();
+        setUser(null);
+        setPredictions([]);
+        setActiveView("live");
+        setAdminNotice(message || "Your session has expired. Please sign in again.");
+    }, []);
+
+    const handleAdminForbidden = useCallback((message) => {
+        setActiveView("live");
+        setAdminNotice(message || "Admin access is required to view or control the simulator.");
+        if (getAuthToken()) {
+            getMe()
+                .then((profile) => setUser(profile))
+                .catch(() => {
+                    authLogout();
+                    setUser(null);
+                    setPredictions([]);
+                });
+        }
+    }, []);
+
     return (
         <div className="app-shell">
             <header className="app-header">
@@ -540,9 +579,35 @@ export default function App() {
                         </div>
                     </div>
 
-                    {matchData && !error && (
-                        <ConnectionBadge status={connectionStatus} />
-                    )}
+                    <div className="header-actions">
+                        {isAdmin && (
+                            <button
+                                type="button"
+                                className={`header-nav-btn ${showingAdmin ? "header-nav-btn-active" : ""}`}
+                                onClick={() => {
+                                    setAdminNotice("");
+                                    setActiveView((v) => (v === "admin" ? "live" : "admin"));
+                                }}
+                                aria-pressed={showingAdmin}
+                            >
+                                <ShieldCheck size={14} aria-hidden="true" />
+                                <span>{showingAdmin ? "Live Match" : "Admin"}</span>
+                            </button>
+                        )}
+                        {!user && !loading && !error && (
+                            <button
+                                type="button"
+                                className="header-nav-btn"
+                                onClick={scrollToSignIn}
+                            >
+                                <LogIn size={14} aria-hidden="true" />
+                                <span>Sign in</span>
+                            </button>
+                        )}
+                        {matchData && !error && (
+                            <ConnectionBadge status={connectionStatus} />
+                        )}
+                    </div>
                 </div>
 
                 {matches.length > 1 && (
@@ -603,8 +668,30 @@ export default function App() {
                     </section>
                 )}
 
-                {!loading && !error && matchData && (
+                {!loading && !error && matchData && showingAdmin && (
+                    <AdminDashboard
+                        matchId={selectedMatchId || "demo"}
+                        onBackToLive={() => setActiveView("live")}
+                        onUnauthorized={handleAdminUnauthorized}
+                        onForbidden={handleAdminForbidden}
+                    />
+                )}
+
+                {!loading && !error && matchData && !showingAdmin && (
                     <>
+                        {adminNotice && (
+                            <div className="connection-banner" role="alert">
+                                <span>{adminNotice}</span>
+                                <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    onClick={() => setAdminNotice("")}
+                                >
+                                    Dismiss
+                                </button>
+                            </div>
+                        )}
+
                         {(connectionStatus === CONNECTION_STATUS.RECONNECTING ||
                             connectionStatus === CONNECTION_STATUS.OFFLINE) && (
                             <div className="connection-banner" role="status" aria-live="polite">
@@ -653,6 +740,7 @@ export default function App() {
                                 authLogout();
                                 setUser(null);
                                 setPredictions([]);
+                                setActiveView("live");
                             }}
                             onPredictionSubmitted={(saved) => {
                                 setPredictions((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
