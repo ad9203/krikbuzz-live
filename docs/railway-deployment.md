@@ -6,9 +6,24 @@
 - **Frontend:** Vercel static build (`frontend/frontend`, Vite + React).
 - **Database:** Existing Neon PostgreSQL (keep `ddl-auto=update` until Flyway cutover is verified on a staging Neon branch).
 
+## Railway Service Settings (Backend)
+- **Root Directory:** `backend/krikbuzz-backend`
+- **Build Command:** `sh ./mvnw -B -DskipTests clean package`
+- **Start Command:** `java -Duser.timezone=UTC -jar target/krikbuzz-backend-0.0.1-SNAPSHOT.jar`
+- **Healthcheck Path:** `/api/health`
+- **Replicas:** **`1`** (always-on; disable sleep)
+
+## Vercel Project Settings (Frontend)
+- **Root Directory:** `frontend/frontend`
+- **Framework Preset:** `Vite`
+- **Install Command:** `npm ci`
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+- **SPA Fallback:** `frontend/frontend/vercel.json` rewrites `/(.*)` → `/index.html`
+
 ## Health & Readiness Endpoints
 - `GET /api/health` — **Liveness probe** (always returns `{"status":"ok"}` with zero DB dependency).
-- `GET /api/health/ready` — **Readiness probe** (executes `SELECT 1`; returns HTTP `200 {"status":"ready"}` when DB is reachable, HTTP `503 {"status":"unavailable"}` when unavailable; never exposes DB URLs, credentials, SQL, or stack traces).
+- `GET /api/health/ready` — **Readiness probe** (executes `SELECT 1` with a `2s` query timeout; returns HTTP `200 {"status":"ready"}` when DB is reachable, HTTP `503 {"status":"unavailable"}` when unavailable; never exposes DB URLs, credentials, SQL, or stack traces).
 
 ## Required & Recommended Railway Environment Variables
 *(Never commit or share real secret values.)*
@@ -62,7 +77,12 @@
   2. Configure `server.forward-headers-strategy=native` together with an explicit `server.tomcat.remoteip.internal-proxies` regex matching **only** Railway's verified private proxy subnet (never trust arbitrary client-supplied `X-Forwarded-For`).
   3. Verify from two distinct client networks that hitting `429` on one client does **not** block the other client, and that spoofing `X-Forwarded-For` does **not** bypass the limit.
 
-## UTC Timestamp Convention (Deferred — Pending Neon Data Audit)
+## AI Quota Protection
+- Keep `COMMENTARY_MIN_INTERVAL_MS=5000` in production so async AI commentary calls stay bounded regardless of delivery bursts.
+- Ball persistence, scoreboard updates, and WebSocket ball delivery never wait for AI commentary.
+- Chat moderation remains fail-closed (`503` if both Gemini and Groq fail); Ask returns `503` when providers are unavailable.
+
+## UTC Timestamp Audit & Convention (Blocker Before Flyway / Schema Changes)
 - Existing Neon `timestamp` (offset-less) rows may contain values written from non-UTC local JVMs (e.g., local development).
-- **Do not** alter database timestamp column types or rewrite existing rows before confirming existing Neon row semantics.
-- Set `TZ=UTC` on Railway so all new backend JVM timestamps are generated in UTC consistently with the frontend's `parseUtcTimestampMs(...)` helper (changing `LocalDateTime.now()` calls in code is deferred until existing Neon timestamps are audited).
+- **Do not** alter database timestamp column types or rewrite existing rows before running `docs/phase-1-neon-schema-audit.sql` and confirming existing row semantics.
+- Set `TZ=UTC` (and `-Duser.timezone=UTC`) on Railway so all new backend JVM timestamps are generated in UTC consistently with the frontend's `parseUtcTimestampMs(...)` helper.
