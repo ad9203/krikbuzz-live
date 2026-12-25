@@ -240,6 +240,19 @@ export function computeCountdownSeconds(deadlineMs, nowMs = Date.now()) {
  * Recovers active completed-cycle banner and compact history strictly from persisted REST results.
  * Never fabricates a result when results is empty.
  */
+/**
+ * Parses an ISO-8601 timestamp consistently as UTC.
+ * Offset-less timestamps (e.g. backend LocalDateTime serialized under UTC) are treated as UTC
+ * so countdown timers do not skew on non-UTC browsers.
+ */
+export function parseUtcTimestampMs(raw) {
+    if (typeof raw !== "string") return NaN;
+    const trimmed = raw.trim();
+    if (!trimmed) return NaN;
+    const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+    return Date.parse(hasZone ? trimmed : `${trimmed}Z`);
+}
+
 export function resolveInitialResults(
     results,
     matchCurrentCycle,
@@ -252,7 +265,7 @@ export function resolveInitialResults(
     }
     const latest = ordered[0];
     if (Number.isInteger(matchCurrentCycle) && latest.cycle === matchCurrentCycle) {
-        const completedMs = latest.completedAt ? Date.parse(latest.completedAt) : NaN;
+        const completedMs = latest.completedAt ? parseUtcTimestampMs(latest.completedAt) : NaN;
         const activeDeadline = Number.isFinite(completedMs) && (completedMs + delayMs > nowMs)
             ? completedMs + delayMs
             : 0;

@@ -72,7 +72,7 @@ public class LiveBallWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
-        // 1. Register connection in BUFFERING mode BEFORE taking snapshot S
+        // 1. Reserve slot atomically and register connection in BUFFERING mode BEFORE taking snapshot S
         BallClientConnection connection = hub.registerBuffering(
                 session.getId(),
                 matchId,
@@ -80,6 +80,12 @@ public class LiveBallWebSocketHandler extends TextWebSocketHandler {
                 payload -> sendSynchronized(session, payload),
                 status -> safeClose(session, status)
         );
+        if (connection == null) {
+            log.warn("WebSocket connection rejected: max connections reached (cap={})", hub.getMaxConnections());
+            // RFC 6455 close code 1013 = Try Again Later (server capacity reached)
+            safeClose(session, new CloseStatus(1013, "Server busy: max connections reached"));
+            return;
+        }
         activeSessions.put(session.getId(), connection);
 
         try {

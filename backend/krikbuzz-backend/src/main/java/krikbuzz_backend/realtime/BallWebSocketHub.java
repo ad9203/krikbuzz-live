@@ -27,17 +27,21 @@ public class BallWebSocketHub {
     private static final Logger log = LoggerFactory.getLogger(BallWebSocketHub.class);
 
     private final ObjectMapper objectMapper;
+    private final int maxConnections;
     private final int outboundQueueCapacity;
     private final int maxBufferSize;
     private final ExecutorService writerExecutor;
+    private final AtomicInteger totalConnections = new AtomicInteger(0);
     private final ConcurrentHashMap<String, Set<BallClientConnection>> connectionsByMatch = new ConcurrentHashMap<>();
 
     public BallWebSocketHub(
             ObjectMapper objectMapper,
+            @Value("${app.ws.max-connections:200}") int maxConnections,
             @Value("${app.ws.outbound-queue-capacity:256}") int outboundQueueCapacity,
             @Value("${app.ws.max-buffer-size:512}") int maxBufferSize,
             @Value("${app.ws.writer-threads:4}") int writerThreads) {
         this.objectMapper = objectMapper;
+        this.maxConnections = Math.max(1, maxConnections);
         this.outboundQueueCapacity = Math.max(16, outboundQueueCapacity);
         this.maxBufferSize = Math.max(16, maxBufferSize);
         int threads = Math.max(1, writerThreads);
@@ -49,12 +53,27 @@ public class BallWebSocketHub {
         });
     }
 
+    public int getMaxConnections() {
+        return maxConnections;
+    }
+
+    public int totalActiveConnections() {
+        return totalConnections.get();
+    }
+
+    /**
+     * Atomically reserves a connection slot and registers the client in BUFFERING mode.
+     * Returns null when the configured max-connections cap is reached.
+     */
     public BallClientConnection registerBuffering(
             String sessionId,
             String matchId,
             long since,
             BallClientConnection.TextSender sender,
             BallClientConnection.SessionCloser closer) {
+        if (!tryAcquireSlot()) {
+            return null;
+        }
         BallClientConnection connection = new BallClientConnection(
                 sessionId,
                 matchId,
@@ -67,20 +86,37 @@ public class BallWebSocketHub {
                 writerExecutor,
                 () -> unregister(matchId, sessionId)
         );
-        connectionsByMatch
-                .computeIfAbsent(matchId, k -> ConcurrentHashMap.newKeySet())
-                .add(connection);
-        return connection;
+        try {
+            connectionsByMatch.compute(matchId, (k, set) -> {
+                Set<BallClientConnection> target = set != null ? set : ConcurrentHashMap.newKeySet();
+                target.add(connection);
+                return target;
+            });
+            return connection;
+        } catch (RuntimeException ex) {
+            totalConnections.decrementAndGet();
+            throw ex;
+        }
     }
 
     public void unregister(String matchId, String sessionId) {
-        Set<BallClientConnection> set = connectionsByMatch.get(matchId);
-        if (set == null) {
-            return;
-        }
-        set.removeIf(c -> c.getId().equals(sessionId));
-        if (set.isEmpty()) {
-            connectionsByMatch.remove(matchId, set);
+        connectionsByMatch.computeIfPresent(matchId, (k, set) -> {
+            if (set.removeIf(c -> c.getId().equals(sessionId))) {
+                totalConnections.decrementAndGet();
+            }
+            return set.isEmpty() ? null : set;
+        });
+    }
+
+    private boolean tryAcquireSlot() {
+        while (true) {
+            int current = totalConnections.get();
+            if (current >= maxConnections) {
+                return false;
+            }
+            if (totalConnections.compareAndSet(current, current + 1)) {
+                return true;
+            }
         }
     }
 
@@ -179,6 +215,7 @@ public class BallWebSocketHub {
             }
         }
         connectionsByMatch.clear();
+        totalConnections.set(0);
         writerExecutor.shutdown();
         try {
             if (!writerExecutor.awaitTermination(3, TimeUnit.SECONDS)) {

@@ -66,6 +66,13 @@ class ApiContractMockMvcTest {
     }
 
     @Test
+    void readinessIsPubliclyAccessibleAndReturnsReady() throws Exception {
+        mockMvc.perform(get("/api/health/ready"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ready"));
+    }
+
+    @Test
     void matchesIncludesExistingAndPhaseOneFields() throws Exception {
         mockMvc.perform(get("/api/matches"))
                 .andExpect(status().isOk())

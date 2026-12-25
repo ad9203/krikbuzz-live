@@ -13,6 +13,7 @@ import {
     computeCountdownSeconds,
     filterBallsByCycle,
     mergeMatchResults,
+    parseUtcTimestampMs,
     resolveInitialResults,
     MAX_PENDING_COMMENTARY,
     computeReconnectDelayMs
@@ -321,6 +322,27 @@ test("resolveInitialResults and mergeMatchResults recover results safely without
 
     // mergeMatchResults deduplicates and orders DESC
     assert.deepEqual(mergeMatchResults([c1], [c2, c1]).map((r) => r.cycle), [2, 1]);
+});
+
+test("parseUtcTimestampMs interprets offset-less backend timestamps consistently as UTC", () => {
+    const withZ = parseUtcTimestampMs("2026-12-25T10:05:00Z");
+    const offsetLess = parseUtcTimestampMs("2026-12-25T10:05:00");
+    const withOffset = parseUtcTimestampMs("2026-12-25T15:35:00+05:30");
+
+    assert.equal(offsetLess, withZ);
+    assert.equal(withOffset, withZ);
+    assert.ok(Number.isNaN(parseUtcTimestampMs("")));
+    assert.ok(Number.isNaN(parseUtcTimestampMs(null)));
+
+    // Refresh countdown on offset-less UTC timestamp uses exact UTC delta regardless of browser TZ
+    const nowUtc = Date.parse("2026-12-25T10:05:02Z");
+    const recovered = resolveInitialResults(
+        [{ cycle: 4, resultSummary: "India won by 2 runs", completedAt: "2026-12-25T10:05:00" }],
+        4,
+        nowUtc,
+        5000
+    );
+    assert.equal(computeCountdownSeconds(recovered.countdownDeadlineMs, nowUtc), 3);
 });
 
 test("commentary resets on cycle_started, ignores late old-cycle events, and accepts active-cycle events", () => {
