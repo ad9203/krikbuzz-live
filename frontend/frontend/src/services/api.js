@@ -3,7 +3,7 @@ import axios from "axios";
 const DEFAULT_API_BASE_URL = "http://localhost:8080/api";
 const TOKEN_STORAGE_KEY = "krikbuzz_auth_token";
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, "");
+export const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, "");
 
 function deriveWsBaseUrl(apiBaseUrl) {
     try {
@@ -18,7 +18,7 @@ function deriveWsBaseUrl(apiBaseUrl) {
     }
 }
 
-export const WS_BASE_URL = (import.meta.env.VITE_WS_BASE_URL || deriveWsBaseUrl(API_BASE_URL)).replace(/\/+$/, "");
+export const WS_BASE_URL = (import.meta.env?.VITE_WS_BASE_URL || deriveWsBaseUrl(API_BASE_URL)).replace(/\/+$/, "");
 
 let inMemoryToken = null;
 

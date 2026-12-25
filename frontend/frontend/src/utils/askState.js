@@ -31,7 +31,14 @@ export function appendAskHistory(history, entry) {
     return next.length > MAX_ASK_HISTORY ? next.slice(next.length - MAX_ASK_HISTORY) : next;
 }
 
+export function isAskTimeoutError(error) {
+    return error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT";
+}
+
 export function mapAskErrorMessage(error) {
+    if (isAskTimeoutError(error)) {
+        return "The request timed out while waiting for an AI answer. Please try again.";
+    }
     const status = error?.response?.status;
     if (status === 400) {
         return error?.response?.data?.message || "Please enter a valid question (max 300 characters).";

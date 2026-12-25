@@ -28,12 +28,14 @@ test("appendAskHistory preserves order and caps history size", () => {
     assert.equal(appendAskHistory(list, null).length, MAX_ASK_HISTORY);
 });
 
-test("mapAskErrorMessage handles 400, 401, 403, 404, 429, 503, and network errors", () => {
+test("mapAskErrorMessage handles 400, 401, 403, 404, 429, 503, timeouts, and network errors", () => {
     assert.match(mapAskErrorMessage({ response: { status: 400, data: { message: "Question cannot be blank" } } }), /blank/i);
     assert.match(mapAskErrorMessage({ response: { status: 401 } }), /sign in/i);
     assert.match(mapAskErrorMessage({ response: { status: 403 } }), /FAN/i);
     assert.match(mapAskErrorMessage({ response: { status: 404 } }), /not be found/i);
     assert.match(mapAskErrorMessage({ response: { status: 429 } }), /5 questions/i);
     assert.match(mapAskErrorMessage({ response: { status: 503 } }), /unavailable/i);
+    assert.match(mapAskErrorMessage({ code: "ECONNABORTED" }), /timed out/i);
+    assert.match(mapAskErrorMessage({ code: "ETIMEDOUT" }), /timed out/i);
     assert.match(mapAskErrorMessage(new Error("Network error")), /Unable to reach/i);
 });

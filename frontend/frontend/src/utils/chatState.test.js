@@ -5,7 +5,11 @@ import {
     validateChatText,
     mergeChatMessage,
     normalizeChatHistory,
-    mapChatErrorMessage
+    mapChatErrorMessage,
+    isTimeoutError,
+    buildChatLoadKey,
+    isChatHistoryLoading,
+    shouldApplyChatLoadResult
 } from "./chatState.js";
 
 test("validateChatText rejects blank and oversized messages", () => {
@@ -46,10 +50,42 @@ test("mergeChatMessage handles live chat events, dedupes, ignores other matches,
     assert.equal("userId" in next[1], false);
 });
 
-test("mapChatErrorMessage maps 422, 429, 503, 401, and 403 clearly", () => {
+test("mapChatErrorMessage maps 422, 429, 503, 401, 403, 400, timeouts, and network errors clearly", () => {
     assert.match(mapChatErrorMessage({ response: { status: 422 } }), /moderation|guidelines/i);
     assert.match(mapChatErrorMessage({ response: { status: 429 } }), /5 messages|10 seconds|slow down/i);
     assert.match(mapChatErrorMessage({ response: { status: 503 } }), /unavailable/i);
     assert.match(mapChatErrorMessage({ response: { status: 401 } }), /sign in/i);
     assert.match(mapChatErrorMessage({ response: { status: 403 } }), /FAN/i);
+    assert.match(mapChatErrorMessage({ response: { status: 400, data: { message: "Text blank" } } }), /Text blank/i);
+    assert.match(mapChatErrorMessage({ code: "ECONNABORTED" }), /timed out/i);
+    assert.match(mapChatErrorMessage({ code: "ETIMEDOUT" }), /timed out/i);
+    assert.equal(isTimeoutError({ code: "ECONNABORTED" }), true);
+    assert.equal(isTimeoutError({ code: "ETIMEDOUT" }), true);
+    assert.equal(isTimeoutError({ response: { status: 503 } }), false);
+    assert.match(mapChatErrorMessage(new Error("Network error")), /Unable to send/i);
+});
+
+test("chatLoadedKey lifecycle handles initial load, match switch, reload, failure, and stale requests", () => {
+    // 1. Match not selected yet or outer match load active -> not loading chat
+    assert.equal(isChatHistoryLoading({ loading: true, error: "", selectedMatchId: "demo", reloadTick: 0, chatLoadedKey: "" }), false);
+    assert.equal(isChatHistoryLoading({ loading: false, error: "err", selectedMatchId: "demo", reloadTick: 0, chatLoadedKey: "" }), false);
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: null, reloadTick: 0, chatLoadedKey: "" }), false);
+
+    // 2. Initial chat load -> loading=true until demo:0 finishes (success OR failure)
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "demo", reloadTick: 0, chatLoadedKey: "" }), true);
+    const keyDemo0 = buildChatLoadKey("demo", 0);
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "demo", reloadTick: 0, chatLoadedKey: keyDemo0 }), false);
+
+    // 3. Switching match -> immediately loading=true until match2:0 completes
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "match2", reloadTick: 0, chatLoadedKey: keyDemo0 }), true);
+    const keyMatch2 = buildChatLoadKey("match2", 0);
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "match2", reloadTick: 0, chatLoadedKey: keyMatch2 }), false);
+
+    // 4. Explicit reload increments reloadTick -> immediately loading=true again
+    assert.equal(isChatHistoryLoading({ loading: false, error: "", selectedMatchId: "match2", reloadTick: 1, chatLoadedKey: keyMatch2 }), true);
+
+    // 5. Aborted or stale previous request must NEVER overwrite newer active match state
+    assert.equal(shouldApplyChatLoadResult({ requestKey: keyDemo0, activeKey: keyMatch2, aborted: false }), false);
+    assert.equal(shouldApplyChatLoadResult({ requestKey: keyMatch2, activeKey: keyMatch2, aborted: true }), false);
+    assert.equal(shouldApplyChatLoadResult({ requestKey: keyMatch2, activeKey: keyMatch2, aborted: false }), true);
 });

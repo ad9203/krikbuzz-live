@@ -5,6 +5,7 @@ import {
     MAX_ASK_LENGTH,
     QUICK_QUESTIONS,
     appendAskHistory,
+    isAskTimeoutError,
     mapAskErrorMessage,
     validateAskQuestion
 } from "../utils/askState";
@@ -51,7 +52,7 @@ export default function AskMatchPanel({ matchId, user }) {
         } catch (err) {
             const status = err?.response?.status;
             setFeedback({
-                type: status === 429 || status === 503 ? "warn" : "error",
+                type: isAskTimeoutError(err) || status === 429 || status === 503 ? "warn" : "error",
                 text: mapAskErrorMessage(err)
             });
         } finally {

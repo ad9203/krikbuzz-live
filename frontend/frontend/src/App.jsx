@@ -12,7 +12,13 @@ import {
     applyBallEvent,
     applyCommentaryEvent
 } from "./utils/matchState";
-import { mergeChatMessage, normalizeChatHistory } from "./utils/chatState";
+import {
+    buildChatLoadKey,
+    isChatHistoryLoading,
+    mergeChatMessage,
+    normalizeChatHistory,
+    shouldApplyChatLoadResult
+} from "./utils/chatState";
 import ConnectionBadge from "./components/ConnectionBadge";
 import ScoreboardCard from "./components/ScoreboardCard";
 import RecentBallsStrip from "./components/RecentBallsStrip";
@@ -48,8 +54,17 @@ export default function App() {
     const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
     const [leaderboardError, setLeaderboardError] = useState("");
     const [chatMessages, setChatMessages] = useState([]);
-    const [loadingChat, setLoadingChat] = useState(false);
+    const [chatLoadedKey, setChatLoadedKey] = useState("");
     const [chatLoadError, setChatLoadError] = useState("");
+
+    const activeChatKeyRef = useRef("");
+    const loadingChat = isChatHistoryLoading({
+        loading,
+        error,
+        selectedMatchId,
+        reloadTick,
+        chatLoadedKey
+    });
 
     const stateRef = useRef({
         match: null,
@@ -245,28 +260,51 @@ export default function App() {
         return () => controller.abort();
     }, [loading, error, selectedMatchId, reloadTick]);
 
-    // Load chat history whenever active match changes
+    // Load chat history whenever active match or explicit reload changes
     useEffect(() => {
-        if (loading || error || !selectedMatchId) return;
+        const requestKey = buildChatLoadKey(selectedMatchId, reloadTick);
+        if (loading || error || !requestKey) {
+            activeChatKeyRef.current = "";
+            return;
+        }
+        activeChatKeyRef.current = requestKey;
         const controller = new AbortController();
         getChatHistory(selectedMatchId, controller.signal)
             .then((data) => {
-                if (!controller.signal.aborted) {
+                if (shouldApplyChatLoadResult({
+                    requestKey,
+                    activeKey: activeChatKeyRef.current,
+                    aborted: controller.signal.aborted
+                })) {
                     setChatMessages(normalizeChatHistory(data));
                     setChatLoadError("");
                 }
             })
             .catch((err) => {
-                if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") {
+                if (err?.code === "ERR_CANCELED") return;
+                if (shouldApplyChatLoadResult({
+                    requestKey,
+                    activeKey: activeChatKeyRef.current,
+                    aborted: controller.signal.aborted
+                })) {
                     setChatLoadError("Unable to load chat history.");
                 }
             })
             .finally(() => {
-                if (!controller.signal.aborted) {
-                    setLoadingChat(false);
+                if (shouldApplyChatLoadResult({
+                    requestKey,
+                    activeKey: activeChatKeyRef.current,
+                    aborted: controller.signal.aborted
+                })) {
+                    setChatLoadedKey(requestKey);
                 }
             });
-        return () => controller.abort();
+        return () => {
+            controller.abort();
+            if (activeChatKeyRef.current === requestKey) {
+                activeChatKeyRef.current = "";
+            }
+        };
     }, [loading, error, selectedMatchId, reloadTick]);
 
     // Load authenticated fan's predictions whenever match or user changes
@@ -410,6 +448,7 @@ export default function App() {
                                     setPredictions([]);
                                     setLeaderboard([]);
                                     setChatMessages([]);
+                                    setChatLoadError("");
                                 }}
                                 aria-pressed={m.id === selectedMatchId}
                             >

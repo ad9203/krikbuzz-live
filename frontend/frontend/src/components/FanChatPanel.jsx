@@ -3,6 +3,7 @@ import { MessageSquare, Send } from "lucide-react";
 import { sendChatMessage } from "../services/chatService";
 import {
     MAX_CHAT_LENGTH,
+    isTimeoutError,
     mapChatErrorMessage,
     validateChatText
 } from "../utils/chatState";
@@ -52,8 +53,9 @@ export default function FanChatPanel({
             setText("");
             onMessageSent?.(saved);
         } catch (err) {
+            const status = err?.response?.status;
             setFeedback({
-                type: err?.response?.status === 429 || err?.response?.status === 503 ? "warn" : "error",
+                type: isTimeoutError(err) || status === 429 || status === 503 ? "warn" : "error",
                 text: mapChatErrorMessage(err)
             });
         } finally {

@@ -58,7 +58,27 @@ export function normalizeChatHistory(history) {
     return items;
 }
 
+export function isTimeoutError(err) {
+    return err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT";
+}
+
+export function buildChatLoadKey(matchId, reloadTick) {
+    return matchId ? `${matchId}:${reloadTick}` : "";
+}
+
+export function isChatHistoryLoading({ loading, error, selectedMatchId, reloadTick, chatLoadedKey }) {
+    const activeKey = buildChatLoadKey(selectedMatchId, reloadTick);
+    return Boolean(!loading && !error && activeKey && chatLoadedKey !== activeKey);
+}
+
+export function shouldApplyChatLoadResult({ requestKey, activeKey, aborted }) {
+    return Boolean(!aborted && requestKey && requestKey === activeKey);
+}
+
 export function mapChatErrorMessage(err) {
+    if (isTimeoutError(err)) {
+        return "Moderation timed out while checking your message. It was not posted — please try again.";
+    }
     const status = err?.response?.status;
     const serverMessage = err?.response?.data?.message;
 
