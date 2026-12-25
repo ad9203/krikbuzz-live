@@ -1,6 +1,8 @@
 package krikbuzz_backend.entity;
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -78,7 +80,7 @@ public class ChatMessage {
     @PrePersist
     public void beforeSave() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = PersistedTimestampConfig.nowIst();
         }
         if (cycle == null) {
             cycle = 1;

@@ -1,6 +1,8 @@
 package krikbuzz_backend.entity;
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -79,7 +81,7 @@ public class RoleChangeAudit {
     @PrePersist
     public void beforeSave() {
         if (changedAt == null) {
-            changedAt = LocalDateTime.now();
+            changedAt = PersistedTimestampConfig.nowIst();
         }
     }
 
@@ -113,5 +115,9 @@ public class RoleChangeAudit {
 
     public LocalDateTime getChangedAt() {
         return changedAt;
+    }
+
+    public void setChangedAt(LocalDateTime changedAt) {
+        this.changedAt = changedAt;
     }
 }

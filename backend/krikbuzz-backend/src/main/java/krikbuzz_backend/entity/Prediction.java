@@ -1,6 +1,8 @@
 package krikbuzz_backend.entity;
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -94,7 +96,7 @@ public class Prediction {
     @PrePersist
     public void beforeSave() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = PersistedTimestampConfig.nowIst();
         }
         if (status == null) {
             status = PredictionStatus.PENDING;
@@ -193,6 +195,10 @@ public class Prediction {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
     }
 
     public LocalDateTime getSettledAt() {

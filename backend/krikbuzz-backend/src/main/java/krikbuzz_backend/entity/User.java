@@ -1,6 +1,8 @@
 package krikbuzz_backend.entity;
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -45,7 +47,7 @@ public class User {
     @PrePersist
     public void beforeSave() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = PersistedTimestampConfig.nowIst();
         }
         if (role == null) {
             role = Role.FAN;

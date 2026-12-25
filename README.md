@@ -73,7 +73,7 @@ krikbuzz-live/
 See full templates in [backend/krikbuzz-backend/.env.example](backend/krikbuzz-backend/.env.example) and [frontend/frontend/.env.example](frontend/frontend/.env.example).
 
 - **Backend required:** `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `FRONTEND_ORIGIN`
-- **Backend recommended/optional:** `PORT`, `TZ=UTC`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `SIMULATOR_AUTO_START`, `SIMULATOR_INTERVAL_MS`, `SIMULATOR_CYCLE_TRANSITION_DELAY_MS`, `DB_POOL_MAX_SIZE`, `WS_MAX_CONNECTIONS`, `AUTH_RATE_LIMIT_*`
+- **Backend recommended/optional:** `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `SIMULATOR_AUTO_START`, `SIMULATOR_INTERVAL_MS`, `SIMULATOR_CYCLE_TRANSITION_DELAY_MS`, `DB_POOL_MAX_SIZE`, `WS_MAX_CONNECTIONS`, `AUTH_RATE_LIMIT_*`
 - **AI provider configuration (backend-only):** `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `MODERATION_FALLBACK_ENABLED`, `COMMENTARY_ENABLED`, `COMMENTARY_MIN_INTERVAL_MS=5000`, `ASK_ENABLED`
 - **Frontend build-time:** `VITE_API_BASE_URL` (auto-derives `wss://.../ws`), optional `VITE_WS_BASE_URL`
 
@@ -102,10 +102,10 @@ Detailed settings live in [docs/railway-deployment.md](docs/railway-deployment.m
 ### Railway (Backend — 1 Replica)
 - **Root directory:** `backend/krikbuzz-backend`
 - **Build command:** `sh ./mvnw -B -DskipTests clean package`
-- **Start command:** `java -Duser.timezone=UTC -jar target/krikbuzz-backend-0.0.1-SNAPSHOT.jar`
+- **Start command:** `java -jar target/krikbuzz-backend-0.0.1-SNAPSHOT.jar` *(see timestamp convention notes in `docs/railway-deployment.md`)*
 - **Healthcheck path:** `/api/health`
 - **Replicas:** `1` (always-on; do not enable sleep or horizontal scaling)
-- Set `SIMULATOR_AUTO_START=true`, `TZ=UTC`, `FRONTEND_ORIGIN=https://<your-vercel-app>.vercel.app`, and `COMMENTARY_MIN_INTERVAL_MS=5000`.
+- Set `SIMULATOR_AUTO_START=true`, `FRONTEND_ORIGIN=https://<your-vercel-app>.vercel.app`, and `COMMENTARY_MIN_INTERVAL_MS=5000`.
 
 ### Vercel (Frontend)
 - **Root directory:** `frontend/frontend`

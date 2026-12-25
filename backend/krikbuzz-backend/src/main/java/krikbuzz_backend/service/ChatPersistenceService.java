@@ -1,5 +1,6 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.ChatEventMessage;
 import krikbuzz_backend.dto.ChatMessageResponse;
 import krikbuzz_backend.entity.ChatMessage;
@@ -8,12 +9,15 @@ import krikbuzz_backend.realtime.ChatMessageCommittedEvent;
 import krikbuzz_backend.repository.ChatMessageRepository;
 import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -29,16 +33,19 @@ public class ChatPersistenceService {
     private final MatchRepository matchRepository;
     private final MatchCycleResultRepository matchCycleResultRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final Clock persistedTimestampClock;
 
     public ChatPersistenceService(
             ChatMessageRepository chatMessageRepository,
             MatchRepository matchRepository,
             MatchCycleResultRepository matchCycleResultRepository,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock) {
         this.chatMessageRepository = chatMessageRepository;
         this.matchRepository = matchRepository;
         this.matchCycleResultRepository = matchCycleResultRepository;
         this.eventPublisher = eventPublisher;
+        this.persistedTimestampClock = persistedTimestampClock;
     }
 
     @Transactional(readOnly = true)
@@ -98,9 +105,9 @@ public class ChatPersistenceService {
                     "This match cycle has ended. Please post in the new cycle."
             );
         }
-        ChatMessage saved = chatMessageRepository.saveAndFlush(
-                new ChatMessage(matchId, currentCycle, userId, displayName, text)
-        );
+        ChatMessage message = new ChatMessage(matchId, currentCycle, userId, displayName, text);
+        message.setCreatedAt(LocalDateTime.now(persistedTimestampClock));
+        ChatMessage saved = chatMessageRepository.saveAndFlush(message);
         eventPublisher.publishEvent(new ChatMessageCommittedEvent(ChatEventMessage.fromEntity(saved)));
         return saved;
     }

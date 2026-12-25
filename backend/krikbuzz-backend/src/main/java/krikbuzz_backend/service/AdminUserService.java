@@ -1,5 +1,6 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.RoleChangeResponse;
 import krikbuzz_backend.dto.UserResponse;
 import krikbuzz_backend.entity.Role;
@@ -10,11 +11,14 @@ import krikbuzz_backend.repository.UserRepository;
 import krikbuzz_backend.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
@@ -24,12 +28,15 @@ public class AdminUserService {
 
     private final UserRepository userRepository;
     private final RoleChangeAuditRepository auditRepository;
+    private final Clock persistedTimestampClock;
 
     public AdminUserService(
             UserRepository userRepository,
-            RoleChangeAuditRepository auditRepository) {
+            RoleChangeAuditRepository auditRepository,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock) {
         this.userRepository = userRepository;
         this.auditRepository = auditRepository;
+        this.persistedTimestampClock = persistedTimestampClock;
     }
 
     @Transactional(readOnly = true)
@@ -54,14 +61,16 @@ public class AdminUserService {
         target.setRole(Role.ADMIN);
         User savedTarget = userRepository.saveAndFlush(target);
 
-        RoleChangeAudit audit = auditRepository.saveAndFlush(new RoleChangeAudit(
+        RoleChangeAudit auditEntry = new RoleChangeAudit(
                 actor.id(),
                 actor.email(),
                 savedTarget.getId(),
                 savedTarget.getEmail(),
                 previousRole,
                 Role.ADMIN
-        ));
+        );
+        auditEntry.setChangedAt(LocalDateTime.now(persistedTimestampClock));
+        RoleChangeAudit audit = auditRepository.saveAndFlush(auditEntry);
 
         log.info("Role change: actorId={} targetId={} {} -> {}",
                 actor.id(), savedTarget.getId(), previousRole, Role.ADMIN);
@@ -101,14 +110,16 @@ public class AdminUserService {
         target.setRole(Role.FAN);
         User savedTarget = userRepository.saveAndFlush(target);
 
-        RoleChangeAudit audit = auditRepository.saveAndFlush(new RoleChangeAudit(
+        RoleChangeAudit auditEntry = new RoleChangeAudit(
                 actor.id(),
                 actor.email(),
                 savedTarget.getId(),
                 savedTarget.getEmail(),
                 previousRole,
                 Role.FAN
-        ));
+        );
+        auditEntry.setChangedAt(LocalDateTime.now(persistedTimestampClock));
+        RoleChangeAudit audit = auditRepository.saveAndFlush(auditEntry);
 
         log.info("Role change: actorId={} targetId={} {} -> {}",
                 actor.id(), savedTarget.getId(), previousRole, Role.FAN);

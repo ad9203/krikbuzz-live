@@ -1,5 +1,6 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.CreatePredictionRequest;
 import krikbuzz_backend.dto.LeaderboardEntryResponse;
 import krikbuzz_backend.dto.PredictionResponse;
@@ -12,6 +13,7 @@ import krikbuzz_backend.repository.MatchRepository;
 import krikbuzz_backend.repository.PredictionRepository;
 import krikbuzz_backend.repository.UserRepository;
 import krikbuzz_backend.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -32,6 +35,7 @@ public class PredictionService {
     private final BallRepository ballRepository;
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final Clock persistedTimestampClock;
     private final int oversPerInnings;
 
     public PredictionService(
@@ -41,6 +45,7 @@ public class PredictionService {
             BallRepository ballRepository,
             UserRepository userRepository,
             ApplicationEventPublisher eventPublisher,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock,
             @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings) {
         this.predictionRepository = predictionRepository;
         this.matchRepository = matchRepository;
@@ -48,6 +53,7 @@ public class PredictionService {
         this.ballRepository = ballRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
+        this.persistedTimestampClock = persistedTimestampClock;
         this.oversPerInnings = Math.max(1, oversPerInnings);
     }
 
@@ -155,6 +161,7 @@ public class PredictionService {
         prediction.setBucket(bucket.getCode());
         prediction.setPoints(0);
         prediction.setStatus(PredictionStatus.PENDING);
+        prediction.setCreatedAt(LocalDateTime.now(persistedTimestampClock));
 
         try {
             Prediction saved = predictionRepository.saveAndFlush(prediction);
@@ -189,7 +196,7 @@ public class PredictionService {
 
         int settledCount = 0;
         if (!pending.isEmpty()) {
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = LocalDateTime.now(persistedTimestampClock);
             for (Prediction prediction : pending) {
                 PredictionBucket selected = PredictionBucket.fromCode(prediction.getBucket());
                 int points = PredictionBucket.calculatePoints(selected, actualBucket);
@@ -226,7 +233,7 @@ public class PredictionService {
         if (unplayed.isEmpty()) {
             return 0;
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(persistedTimestampClock);
         for (Prediction prediction : unplayed) {
             prediction.setStatus(PredictionStatus.VOID);
             prediction.setPoints(0);

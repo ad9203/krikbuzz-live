@@ -2,11 +2,13 @@ package krikbuzz_backend.service;
 
 import krikbuzz_backend.commentary.CommentaryContext;
 import krikbuzz_backend.commentary.CommentaryResult;
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.CommentaryEventMessage;
 import krikbuzz_backend.entity.BallCommentary;
 import krikbuzz_backend.entity.CommentaryStatus;
 import krikbuzz_backend.realtime.CommentaryCommittedEvent;
 import krikbuzz_backend.repository.BallCommentaryRepository;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -32,15 +35,18 @@ public class BallCommentaryPersistenceService {
     private final BallCommentaryRepository commentaryRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate requiresNewTx;
+    private final Clock persistedTimestampClock;
 
     public BallCommentaryPersistenceService(
             BallCommentaryRepository commentaryRepository,
             ApplicationEventPublisher eventPublisher,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock) {
         this.commentaryRepository = commentaryRepository;
         this.eventPublisher = eventPublisher;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.persistedTimestampClock = persistedTimestampClock;
     }
 
     /**
@@ -51,7 +57,7 @@ public class BallCommentaryPersistenceService {
      * - Never claims COMPLETED rows or active PENDING leases.
      */
     public boolean claimForGeneration(CommentaryContext context, int maxAttempts, Duration staleLease) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(persistedTimestampClock);
         try {
             Boolean inserted = requiresNewTx.execute(status -> {
                 BallCommentary row = new BallCommentary(
@@ -94,7 +100,7 @@ public class BallCommentaryPersistenceService {
             row.setCommentary(result.commentary());
             row.setProvider(result.provider());
             row.setModel(result.model());
-            row.setUpdatedAt(LocalDateTime.now());
+            row.setUpdatedAt(LocalDateTime.now(persistedTimestampClock));
             BallCommentary saved = commentaryRepository.save(row);
 
             eventPublisher.publishEvent(new CommentaryCommittedEvent(
@@ -110,7 +116,7 @@ public class BallCommentaryPersistenceService {
                 return;
             }
             row.setStatus(CommentaryStatus.FAILED);
-            row.setUpdatedAt(LocalDateTime.now());
+            row.setUpdatedAt(LocalDateTime.now(persistedTimestampClock));
             commentaryRepository.save(row);
         });
     }

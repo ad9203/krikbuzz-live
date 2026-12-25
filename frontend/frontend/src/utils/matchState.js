@@ -253,6 +253,22 @@ export function parseUtcTimestampMs(raw) {
     return Date.parse(hasZone ? trimmed : `${trimmed}Z`);
 }
 
+/**
+ * Parses a persisted match-result timestamp matching the backend's current IST contract:
+ * - Explicit Z or numeric offset timestamps (e.g. future UTC Instant migration) keep their exact zone.
+ * - Offset-less timestamps (backend LocalDateTime under Asia/Kolkata) are interpreted as +05:30.
+ *   Note: match_cycle_results was introduced in Phase 8.4.2 (no pre-baseline rows), and if a
+ *   hypothetical legacy offset-less UTC row were passed, remaining time clamps safely to 0s
+ *   instead of inflating the countdown by +5h30m.
+ */
+export function parsePersistedIstTimestampMs(raw) {
+    if (typeof raw !== "string") return NaN;
+    const trimmed = raw.trim();
+    if (!trimmed) return NaN;
+    const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+    return Date.parse(hasZone ? trimmed : `${trimmed}+05:30`);
+}
+
 export function resolveInitialResults(
     results,
     matchCurrentCycle,
@@ -265,7 +281,7 @@ export function resolveInitialResults(
     }
     const latest = ordered[0];
     if (Number.isInteger(matchCurrentCycle) && latest.cycle === matchCurrentCycle) {
-        const completedMs = latest.completedAt ? parseUtcTimestampMs(latest.completedAt) : NaN;
+        const completedMs = latest.completedAt ? parsePersistedIstTimestampMs(latest.completedAt) : NaN;
         const activeDeadline = Number.isFinite(completedMs) && (completedMs + delayMs > nowMs)
             ? completedMs + delayMs
             : 0;

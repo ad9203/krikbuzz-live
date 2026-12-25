@@ -1,5 +1,6 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.BallEventMessage;
 import krikbuzz_backend.dto.BallHistoryResponse;
 import krikbuzz_backend.dto.BallResponse;
@@ -14,6 +15,7 @@ import krikbuzz_backend.realtime.BallCommittedEvent;
 import krikbuzz_backend.repository.BallRepository;
 import krikbuzz_backend.repository.MatchCycleResultRepository;
 import krikbuzz_backend.repository.MatchRepository;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +39,7 @@ public class BallService {
     private final PredictionService predictionService;
     private final BallCommentaryPersistenceService commentaryPersistenceService;
     private final ApplicationEventPublisher eventPublisher;
+    private final Clock persistedTimestampClock;
     private final int oversPerInnings;
 
     public BallService(
@@ -45,6 +49,7 @@ public class BallService {
             PredictionService predictionService,
             BallCommentaryPersistenceService commentaryPersistenceService,
             ApplicationEventPublisher eventPublisher,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock,
             @Value("${app.simulator.overs-per-innings:20}") int oversPerInnings) {
         this.ballRepository = ballRepository;
         this.matchRepository = matchRepository;
@@ -52,6 +57,7 @@ public class BallService {
         this.predictionService = predictionService;
         this.commentaryPersistenceService = commentaryPersistenceService;
         this.eventPublisher = eventPublisher;
+        this.persistedTimestampClock = persistedTimestampClock;
         this.oversPerInnings = Math.max(1, oversPerInnings);
     }
 
@@ -197,7 +203,7 @@ public class BallService {
                             currentLegalBalls,
                             preCompletion.endReason(),
                             latestSeq,
-                            LocalDateTime.now()
+                            LocalDateTime.now(persistedTimestampClock)
                     );
                     matchCycleResultRepository.saveAndFlush(legacyResult);
                 }
@@ -345,6 +351,7 @@ public class BallService {
         ball.setLegalDelivery(outcome.legalDelivery());
         ball.setExtraType(outcome.extraTypeForPersistence());
         ball.setCommentary(request.commentary());
+        ball.setCreatedAt(LocalDateTime.now(persistedTimestampClock));
 
         Ball savedBall = ballRepository.save(ball);
 
@@ -378,7 +385,7 @@ public class BallService {
                     newLegalBalls,
                     afterCompletion.endReason(),
                     savedBall.getSeq(),
-                    LocalDateTime.now()
+                    LocalDateTime.now(persistedTimestampClock)
             );
             MatchCycleResult savedResult = matchCycleResultRepository.saveAndFlush(resultEntity);
             matchResultEvent = MatchResultEventMessage.fromEntity(savedResult);

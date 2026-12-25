@@ -1,6 +1,7 @@
 package krikbuzz_backend.simulator;
 
 import jakarta.annotation.PreDestroy;
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.BallResponse;
 import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.entity.MatchCycleResult;
@@ -19,7 +20,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -349,9 +349,7 @@ public class DemoSimulatorService {
         if (resultOpt.isEmpty()) {
             return false;
         }
-        Instant completedAt = resultOpt.get().getCompletedAt()
-                .atZone(ZoneId.systemDefault())
-                .toInstant();
+        Instant completedAt = PersistedTimestampConfig.toInstant(resultOpt.get().getCompletedAt());
         long elapsedMs = Math.max(0L, Duration.between(completedAt, clock.instant()).toMillis());
         long remainingMs = delayMs - elapsedMs;
         if (remainingMs > 0L) {

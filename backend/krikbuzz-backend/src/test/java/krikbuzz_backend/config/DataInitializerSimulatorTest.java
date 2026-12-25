@@ -6,12 +6,23 @@ import krikbuzz_backend.service.AuthService;
 import krikbuzz_backend.service.MatchService;
 import krikbuzz_backend.simulator.DemoSimulatorService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.CommandLineRunner;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class DataInitializerSimulatorTest {
+
+    private static final Clock FIXED_IST_CLOCK = Clock.fixed(
+            Instant.parse("2026-12-25T14:30:00Z"),
+            PersistedTimestampConfig.PERSISTED_ZONE
+    );
 
     @Test
     void startsSimulatorWhenEnabledAndAutoStartAreBothTrue() throws Exception {
@@ -29,6 +40,7 @@ class DataInitializerSimulatorTest {
                 matchService,
                 authService,
                 simulatorService,
+                FIXED_IST_CLOCK,
                 "admin@example.com",
                 "test-placeholder-password",
                 "Admin",
@@ -39,7 +51,9 @@ class DataInitializerSimulatorTest {
         runner.run();
 
         verify(matchRepository, times(1)).existsById("demo");
-        verify(matchRepository, times(1)).save(any(Match.class));
+        ArgumentCaptor<Match> matchCaptor = ArgumentCaptor.forClass(Match.class);
+        verify(matchRepository, times(1)).save(matchCaptor.capture());
+        assertEquals(LocalDateTime.of(2026, 12, 25, 20, 0, 0), matchCaptor.getValue().getCreatedAt());
         verify(matchService, times(1)).reconcileAllMatches();
         verify(authService, times(1)).provisionAdminIfConfigured("admin@example.com", "test-placeholder-password", "Admin");
         verify(simulatorService, times(1)).start();
@@ -61,6 +75,7 @@ class DataInitializerSimulatorTest {
                 matchService,
                 authService,
                 simulatorService,
+                FIXED_IST_CLOCK,
                 "",
                 "",
                 "Admin",
@@ -93,6 +108,7 @@ class DataInitializerSimulatorTest {
                 matchService,
                 authService,
                 simulatorService,
+                FIXED_IST_CLOCK,
                 "",
                 "",
                 "Admin",

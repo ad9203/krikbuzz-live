@@ -9,7 +9,7 @@
 ## Railway Service Settings (Backend)
 - **Root Directory:** `backend/krikbuzz-backend`
 - **Build Command:** `sh ./mvnw -B -DskipTests clean package`
-- **Start Command:** `java -Duser.timezone=UTC -jar target/krikbuzz-backend-0.0.1-SNAPSHOT.jar`
+- **Start Command:** `java -jar target/krikbuzz-backend-0.0.1-SNAPSHOT.jar` *(do not add `-Duser.timezone=UTC` until persisted timestamps are migrated to `Instant` + `timestamptz`)*
 - **Healthcheck Path:** `/api/health`
 - **Replicas:** **`1`** (always-on; disable sleep)
 
@@ -31,7 +31,7 @@
 | Variable | Value / Recommendation | Notes |
 | --- | --- | --- |
 | `PORT` | *(host-injected)* | Bound via `server.port=${PORT:8080}` |
-| `TZ` | `UTC` | Keeps JVM/database offset-less timestamps aligned in UTC |
+| `TZ` | *(leave unset for now; see Timestamp Convention below)* | Do **not** set `TZ=UTC` to silently alter persisted `LocalDateTime` semantics |
 | `DB_URL` | Neon JDBC URL (`sslmode=require`) | Secret |
 | `DB_USERNAME` | Neon DB user | Secret |
 | `DB_PASSWORD` | Neon DB password | Secret |
@@ -82,7 +82,10 @@
 - Ball persistence, scoreboard updates, and WebSocket ball delivery never wait for AI commentary.
 - Chat moderation remains fail-closed (`503` if both Gemini and Groq fail); Ask returns `503` when providers are unavailable.
 
-## UTC Timestamp Audit & Convention (Blocker Before Flyway / Schema Changes)
-- Existing Neon `timestamp` (offset-less) rows may contain values written from non-UTC local JVMs (e.g., local development).
-- **Do not** alter database timestamp column types or rewrite existing rows before running `docs/phase-1-neon-schema-audit.sql` and confirming existing row semantics.
-- Set `TZ=UTC` (and `-Duser.timezone=UTC`) on Railway so all new backend JVM timestamps are generated in UTC consistently with the frontend's `parseUtcTimestampMs(...)` helper.
+## Timestamp Convention & Future UTC Migration (Blocker Before Flyway / Schema Changes)
+- **Current persisted timestamp convention (`LocalDateTime` / PostgreSQL `timestamp without time zone`):** **IST (`Asia/Kolkata`, UTC+05:30)** wall-clock time via the explicit Spring `persistedTimestampClock` bean (`PersistedTimestampConfig`). This preserves consistency with existing local/Neon historical rows.
+- **Current runtime/security timestamp convention (`Instant`):** **UTC** (`Clock.systemUTC()` / `Instant.now()`), used for JWTs, rate limiters, error payloads, `PredictionUpdateMessage.timestamp`, and simulator tick/transition telemetry (`lastTickAt`, `nextCycleAt`). The API therefore currently exposes **both** formats (offset-less IST strings for persisted entities, trailing-`Z` UTC strings for runtime `Instant` fields).
+- **Why `spring.jackson.time-zone=UTC` does not change `LocalDateTime`:** It affects timezone-aware serialization/deserialization only; it does **not** change `LocalDateTime.now()`, JDBC writes, or offset-less `LocalDateTime` JSON output.
+- **Why `TZ=UTC` / `-Duser.timezone=UTC` must not be relied on yet:** Setting host/JVM timezone to UTC does not convert existing historical rows and previously risked mixing UTC and IST values in offset-less columns. Persisted timestamps now explicitly use `Asia/Kolkata` regardless of host timezone, including simulator restart recovery (`shouldHoldForCycleTransition()`).
+- **Known frontend compatibility note:** `matchState.js` (`parsePersistedIstTimestampMs`, used by `resolveInitialResults`) now interprets offset-less `completedAt` strings as IST (`+05:30`) while preserving explicit `Z` / numeric offsets (fixing the `+5h30m` refresh-countdown inflation). `FanChatPanel.jsx` still parses offset-less `createdAt` in browser local time and is intentionally deferred until historical provenance is verified across legacy Neon `chat_messages` rows.
+- **Future migration target:** Standardize persisted columns on Java `Instant` + PostgreSQL `timestamptz` with `hibernate.jdbc.time_zone=UTC`, emitting trailing-`Z` ISO-8601 UTC strings uniformly. Any historical conversion requires an approved Neon provenance check, backup/snapshot, and Flyway migration plan — do **not** run bulk IST→UTC conversions blindly.

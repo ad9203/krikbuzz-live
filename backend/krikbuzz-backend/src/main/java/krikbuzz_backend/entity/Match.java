@@ -2,6 +2,8 @@ package krikbuzz_backend.entity;
 
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -52,7 +54,7 @@ public class Match {
         this.totalRuns = 0;
         this.wickets = 0;
         this.legalBalls = 0;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = PersistedTimestampConfig.nowIst();
     }
 
     // Getters and Setters

@@ -1,5 +1,6 @@
 package krikbuzz_backend.service;
 
+import krikbuzz_backend.config.PersistedTimestampConfig;
 import krikbuzz_backend.dto.AuthResponse;
 import krikbuzz_backend.dto.LoginRequest;
 import krikbuzz_backend.dto.SignupRequest;
@@ -10,6 +11,7 @@ import krikbuzz_backend.repository.UserRepository;
 import krikbuzz_backend.security.JwtService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -17,6 +19,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Locale;
 
 @Service
@@ -27,14 +31,17 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final Clock persistedTimestampClock;
 
     public AuthService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService) {
+            JwtService jwtService,
+            @Qualifier(PersistedTimestampConfig.BEAN_NAME) Clock persistedTimestampClock) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.persistedTimestampClock = persistedTimestampClock;
     }
 
     @Transactional
@@ -49,6 +56,7 @@ public class AuthService {
         String passwordHash = passwordEncoder.encode(request.password());
         // Public signup always assigns FAN role regardless of client payload.
         User user = new User(email, passwordHash, name, Role.FAN);
+        user.setCreatedAt(LocalDateTime.now(persistedTimestampClock));
         try {
             User saved = userRepository.saveAndFlush(user);
             return buildAuthResponse(saved);
@@ -103,6 +111,7 @@ public class AuthService {
         }
         String displayName = (name == null || name.isBlank()) ? "Admin" : name.trim();
         User admin = new User(normalizedEmail, passwordEncoder.encode(rawPassword), displayName, Role.ADMIN);
+        admin.setCreatedAt(LocalDateTime.now(persistedTimestampClock));
         userRepository.save(admin);
         log.info("Provisioned configured ADMIN account.");
     }

@@ -13,6 +13,7 @@ import {
     computeCountdownSeconds,
     filterBallsByCycle,
     mergeMatchResults,
+    parsePersistedIstTimestampMs,
     parseUtcTimestampMs,
     resolveInitialResults,
     MAX_PENDING_COMMENTARY,
@@ -334,15 +335,50 @@ test("parseUtcTimestampMs interprets offset-less backend timestamps consistently
     assert.ok(Number.isNaN(parseUtcTimestampMs("")));
     assert.ok(Number.isNaN(parseUtcTimestampMs(null)));
 
-    // Refresh countdown on offset-less UTC timestamp uses exact UTC delta regardless of browser TZ
-    const nowUtc = Date.parse("2026-12-25T10:05:02Z");
-    const recovered = resolveInitialResults(
-        [{ cycle: 4, resultSummary: "India won by 2 runs", completedAt: "2026-12-25T10:05:00" }],
+    // Refresh countdown on offset-less IST timestamp uses exact IST -> UTC delta regardless of browser TZ
+    const nowUtc = Date.parse("2026-12-25T14:30:02Z");
+    const recoveredIst = resolveInitialResults(
+        [{ cycle: 4, resultSummary: "India won by 2 runs", completedAt: "2026-12-25T20:00:00" }],
         4,
         nowUtc,
         5000
     );
-    assert.equal(computeCountdownSeconds(recovered.countdownDeadlineMs, nowUtc), 3);
+    assert.equal(computeCountdownSeconds(recoveredIst.countdownDeadlineMs, nowUtc), 3);
+
+    // Explicit Z and numeric offsets are preserved exactly
+    assert.equal(parsePersistedIstTimestampMs("2026-12-25T14:30:00Z"), Date.parse("2026-12-25T14:30:00Z"));
+    assert.equal(parsePersistedIstTimestampMs("2026-12-25T14:30:00+00:00"), Date.parse("2026-12-25T14:30:00Z"));
+    assert.equal(parsePersistedIstTimestampMs("2026-12-25T20:00:00+05:30"), Date.parse("2026-12-25T14:30:00Z"));
+    assert.equal(parsePersistedIstTimestampMs("2026-12-25T20:00:00"), Date.parse("2026-12-25T14:30:00Z"));
+    assert.ok(Number.isNaN(parsePersistedIstTimestampMs("")));
+    assert.ok(Number.isNaN(parsePersistedIstTimestampMs(null)));
+
+    // Refresh countdown on explicit Z timestamp remains exact (3s)
+    const recoveredUtc = resolveInitialResults(
+        [{ cycle: 5, resultSummary: "Australia won by 4 wickets", completedAt: "2026-12-25T14:30:00Z" }],
+        5,
+        nowUtc,
+        5000
+    );
+    assert.equal(computeCountdownSeconds(recoveredUtc.countdownDeadlineMs, nowUtc), 3);
+
+    // Hypothetical legacy offset-less UTC row fails safe to 0s rather than extending banner by +5h30m
+    const legacyUtc = resolveInitialResults(
+        [{ cycle: 6, resultSummary: "Match tied", completedAt: "2026-12-25T14:30:00" }],
+        6,
+        nowUtc,
+        5000
+    );
+    assert.equal(computeCountdownSeconds(legacyUtc.countdownDeadlineMs, nowUtc), 0);
+
+    // Expired IST timestamp returns 0s countdown
+    const expiredIst = resolveInitialResults(
+        [{ cycle: 7, resultSummary: "India won by 10 runs", completedAt: "2026-12-25T19:59:50" }],
+        7,
+        nowUtc,
+        5000
+    );
+    assert.equal(computeCountdownSeconds(expiredIst.countdownDeadlineMs, nowUtc), 0);
 });
 
 test("commentary resets on cycle_started, ignores late old-cycle events, and accepts active-cycle events", () => {
