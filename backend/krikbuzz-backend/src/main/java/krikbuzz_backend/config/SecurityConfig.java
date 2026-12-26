@@ -38,17 +38,14 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final ObjectMapper objectMapper;
     private final String allowedOrigins;
-    private final boolean proxyProbeEnabled;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
             ObjectMapper objectMapper,
-            @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOrigins,
-            @Value("${app.proxy-probe.enabled:false}") boolean proxyProbeEnabled) {
+            @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.objectMapper = objectMapper;
         this.allowedOrigins = allowedOrigins;
-        this.proxyProbeEnabled = proxyProbeEnabled;
     }
 
     @Bean
@@ -82,25 +79,22 @@ public class SecurityConfig {
                         "Access denied", request.getRequestURI());
                 })
             )
-            .authorizeHttpRequests(auth -> {
-                auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
-                auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
-                auth.requestMatchers(HttpMethod.GET, "/api/health", "/api/health/ready").permitAll();
-                if (proxyProbeEnabled) {
-                    auth.requestMatchers(HttpMethod.GET, "/api/health/proxy-diagnostic").permitAll();
-                }
-                auth.requestMatchers("/ws", "/ws/**").permitAll();
-                auth.requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll();
-                auth.requestMatchers(HttpMethod.GET, "/api/matches", "/api/matches/*/balls", "/api/matches/*/leaderboard", "/api/matches/*/chat", "/api/matches/*/results").permitAll();
-                auth.requestMatchers("/api/admin/**").hasRole("ADMIN");
-                auth.requestMatchers(HttpMethod.POST, "/api/matches/*/predictions").hasRole("FAN");
-                auth.requestMatchers(HttpMethod.GET, "/api/matches/*/predictions/me").hasRole("FAN");
-                auth.requestMatchers(HttpMethod.POST, "/api/matches/*/chat").hasRole("FAN");
-                auth.requestMatchers(HttpMethod.POST, "/api/matches/*/ask").hasRole("FAN");
-                auth.requestMatchers(HttpMethod.POST, "/api/matches/*/simulate").hasRole("ADMIN");
-                auth.requestMatchers(HttpMethod.POST, "/api/matches/*/balls").hasRole("ADMIN");
-                auth.anyRequest().authenticated();
-            })
+            .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/ready").permitAll()
+                .requestMatchers("/ws", "/ws/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/matches", "/api/matches/*/balls", "/api/matches/*/leaderboard", "/api/matches/*/chat", "/api/matches/*/results").permitAll()
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/predictions").hasRole("FAN")
+                .requestMatchers(HttpMethod.GET, "/api/matches/*/predictions/me").hasRole("FAN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/chat").hasRole("FAN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/ask").hasRole("FAN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/simulate").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/matches/*/balls").hasRole("ADMIN")
+                .anyRequest().authenticated()
+            )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
