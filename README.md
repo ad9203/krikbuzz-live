@@ -25,17 +25,27 @@ For deep technical details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 - [x] **Admin Simulator Dashboard** — State-based `ADMIN`-only console (`status`, `start`, `stop` with inline confirmation, `step` when paused, 5-second visibility-scoped polling, strict `401`/`403` handling).
 - [x] **Reliability & Security Hardening** — Graceful shutdown (`15s`), safe error responses (`stacktrace=never`), HikariCP tuning, Flyway-managed schema (`V1` + `V2`), HS256 JWT with live DB role verification, and shared AI HTTP clients with circuit breakers.
 
-## Judge Walkthrough
+## Evaluator Access
 
-1. **Watch live action (no sign-in required):** Open https://krikbuzz-live-k3jn.vercel.app. Observe the live scoreboard, recent-balls strip, ball-by-ball feed, AI commentary, run-chase tracker (in innings 2), connection status badge, and leaderboard.
-2. **Test reconnect safety:** Toggle offline / refresh the page — the client reconnects using `since=<lastSeq>` and replays missed deliveries without duplicates or gaps.
-3. **Sign up as a FAN:** Create a new account via the header/Auth bar (strong email & password validation enforced; role is always assigned as `FAN`).
-4. **Submit an over prediction:** Pick an upcoming over (`0-5`, `6-10`, or `11+`). Watch it transition to `SETTLED` once the over completes, or `VOID` if the innings ends before that over is played. Check your rank in the Leaderboard card.
-5. **Post in Fan Chat:** Send a normal message (`201 Created`, broadcast live) and observe moderation protecting the room (`422` on abusive content, fail-closed `503` if both AI providers are down).
-6. **Ask the Match:** Use a quick prompt or enter a custom question (e.g., *"What is the current score?"* or *"How many runs in the last over?"*) to get a concise answer grounded strictly in persisted match data.
-7. **Admin Simulator Console (operator-only):** `ADMIN` accounts see a Dashboard shortcut for `Start`, `Stop` (with inline confirmation), and manual `Step` (when paused). `FAN` and anonymous users receive `403`/`401` on all admin routes.
+The live application supports three access levels:
 
-*(Demo simulator credentials are never published in the repository.)*
+- **Public:** View the live cricket scoreboard and ball-by-ball commentary.
+- **FAN:** Submit over predictions, participate in AI-moderated chat, and use Ask the Match.
+- **ADMIN:** Access the simulator dashboard and control match simulation.
+
+### Demo Accounts
+
+| Role | Email | Password |
+|---|---|---|
+| FAN | [bigfan@krikbuzz.com] | [Krikbuzz@2026] |
+| ADMIN | [admin@krikbuzz.com] | [@krikbuzz123] |
+
+**Evaluation instructions:**
+1. Open the live application.
+2. Observe the live scoreboard without signing in.
+3. Sign in as FAN to test predictions, chat and Ask the Match.
+4. Sign in as ADMIN to test simulator Start, Stop and Step controls.
+
 
 ## Technology Stack
 
