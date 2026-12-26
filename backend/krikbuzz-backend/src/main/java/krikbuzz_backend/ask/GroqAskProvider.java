@@ -1,7 +1,10 @@
 package krikbuzz_backend.ask;
 
+import krikbuzz_backend.ai.AiHttpClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -52,12 +55,14 @@ public class GroqAskProvider implements AskAnswerProvider {
     private final String reasoningEffort;
     private final int maxCompletionTokens;
 
+    @Autowired
     public GroqAskProvider(
             ObjectMapper objectMapper,
+            @Qualifier(AiHttpClientConfig.GROQ_HTTP_CLIENT) HttpClient httpClient,
             @Value("${app.ask.groq.api-key:${app.groq.api-key:}}") String apiKey,
             @Value("${app.ask.groq.model:openai/gpt-oss-20b}") String model,
             @Value("${app.ask.groq.base-url:${app.groq.base-url:https://api.groq.com/openai/v1}}") String baseUrl,
-            @Value("${app.ask.timeout-ms:8000}") long timeoutMs,
+            @Value("${app.ask.groq.timeout-ms:${app.ask.timeout-ms:4000}}") long timeoutMs,
             @Value("${app.ask.groq.reasoning-effort:low}") String reasoningEffort,
             @Value("${app.ask.groq.max-completion-tokens:300}") int maxCompletionTokens) {
         this.objectMapper = objectMapper;
@@ -69,11 +74,22 @@ public class GroqAskProvider implements AskAnswerProvider {
                 ? "low"
                 : reasoningEffort.trim().toLowerCase(Locale.ROOT);
         this.maxCompletionTokens = Math.max(64, maxCompletionTokens);
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(this.timeout)
-                .build();
+        this.httpClient = httpClient != null
+                ? httpClient
+                : HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.min(2000L, this.timeout.toMillis()))).build();
         log.info("Groq Ask provider initialized (apiKeyConfigured={}, model={}, timeoutMs={}, reasoningEffort={}, maxCompletionTokens={}).",
                 !this.apiKey.isEmpty(), this.model, this.timeout.toMillis(), this.reasoningEffort, this.maxCompletionTokens);
+    }
+
+    public GroqAskProvider(
+            ObjectMapper objectMapper,
+            String apiKey,
+            String model,
+            String baseUrl,
+            long timeoutMs,
+            String reasoningEffort,
+            int maxCompletionTokens) {
+        this(objectMapper, null, apiKey, model, baseUrl, timeoutMs, reasoningEffort, maxCompletionTokens);
     }
 
     @Override

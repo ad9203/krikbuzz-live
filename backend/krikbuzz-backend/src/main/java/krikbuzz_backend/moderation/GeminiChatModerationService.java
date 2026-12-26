@@ -1,7 +1,10 @@
 package krikbuzz_backend.moderation;
 
+import krikbuzz_backend.ai.AiHttpClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -52,28 +55,41 @@ public class GeminiChatModerationService implements ModerationProvider {
     private final String thinkingLevel;
     private final int maxOutputTokens;
 
+    @Autowired
     public GeminiChatModerationService(
             ObjectMapper objectMapper,
+            @Qualifier(AiHttpClientConfig.GEMINI_HTTP_CLIENT) HttpClient httpClient,
             @Value("${app.gemini.api-key:}") String apiKey,
-            @Value("${app.gemini.model:gemini-3.8-flash}") String model,
+            @Value("${app.gemini.model:gemini-3.5-flash-lite}") String model,
             @Value("${app.gemini.base-url:https://generativelanguage.googleapis.com/v1beta}") String baseUrl,
-            @Value("${app.gemini.timeout-ms:10000}") long timeoutMs,
-            @Value("${app.gemini.thinking-level:LOW}") String thinkingLevel,
-            @Value("${app.gemini.max-output-tokens:128}") int maxOutputTokens) {
+            @Value("${app.gemini.timeout-ms:3500}") long timeoutMs,
+            @Value("${app.gemini.thinking-level:MINIMAL}") String thinkingLevel,
+            @Value("${app.gemini.max-output-tokens:32}") int maxOutputTokens) {
         this.objectMapper = objectMapper;
         this.apiKey = apiKey != null ? apiKey.trim() : "";
         this.model = model != null ? model.trim() : "";
         this.baseUrl = baseUrl != null ? baseUrl.trim().replaceAll("/+$", "") : "";
         this.timeout = Duration.ofMillis(Math.max(100L, timeoutMs));
         this.thinkingLevel = (thinkingLevel == null || thinkingLevel.isBlank())
-                ? "LOW"
+                ? "MINIMAL"
                 : thinkingLevel.trim().toUpperCase(Locale.ROOT);
         this.maxOutputTokens = Math.max(16, maxOutputTokens);
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(this.timeout)
-                .build();
+        this.httpClient = httpClient != null
+                ? httpClient
+                : HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.min(2000L, this.timeout.toMillis()))).build();
         log.info("Gemini chat moderation initialized (apiKeyConfigured={}, model={}, timeoutMs={}, thinkingLevel={}, maxOutputTokens={}).",
                 !this.apiKey.isEmpty(), this.model, this.timeout.toMillis(), this.thinkingLevel, this.maxOutputTokens);
+    }
+
+    public GeminiChatModerationService(
+            ObjectMapper objectMapper,
+            String apiKey,
+            String model,
+            String baseUrl,
+            long timeoutMs,
+            String thinkingLevel,
+            int maxOutputTokens) {
+        this(objectMapper, null, apiKey, model, baseUrl, timeoutMs, thinkingLevel, maxOutputTokens);
     }
 
     @Override

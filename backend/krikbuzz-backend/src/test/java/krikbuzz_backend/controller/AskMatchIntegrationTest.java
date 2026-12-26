@@ -2,6 +2,7 @@ package krikbuzz_backend.controller;
 
 import krikbuzz_backend.ask.AskAnswerProvider;
 import krikbuzz_backend.ask.AskUnavailableException;
+import krikbuzz_backend.ask.FallbackAskService;
 import krikbuzz_backend.ask.MatchContextSnapshot;
 import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.entity.Role;
@@ -82,6 +83,7 @@ class AskMatchIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private JwtService jwtService;
     @Autowired private AskRateLimiter askRateLimiter;
+    @Autowired private FallbackAskService fallbackAskService;
     @Autowired private MutableClock testAskClock;
 
     @MockitoBean @Qualifier("geminiAskProvider")
@@ -104,6 +106,7 @@ class AskMatchIntegrationTest {
         cleanDb();
         testAskClock.set(BASE_TIME);
         askRateLimiter.reset();
+        fallbackAskService.resetBreakers();
         reset(geminiAskProvider, groqAskProvider);
 
         when(geminiAskProvider.providerName()).thenReturn("gemini");
@@ -124,6 +127,7 @@ class AskMatchIntegrationTest {
     void tearDown() {
         cleanDb();
         askRateLimiter.reset();
+        fallbackAskService.resetBreakers();
     }
 
     private void cleanDb() {

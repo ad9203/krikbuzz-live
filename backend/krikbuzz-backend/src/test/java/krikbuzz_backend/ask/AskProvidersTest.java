@@ -2,6 +2,7 @@ package krikbuzz_backend.ask;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import krikbuzz_backend.ai.ProviderCircuitBreaker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,5 +192,29 @@ class AskProvidersTest {
         geminiBody.set("not-json");
         assertThrows(AskUnavailableException.class, () -> gemini("k").answer(snapshot, "Q"));
         assertFalse(GroqAskProvider.isValidModelId("../bad"));
+    }
+
+    @Test
+    void openGeminiBreakerSkipsGeminiAndPreservesGroundedContextOnGroq() {
+        geminiStatus.set(503);
+        Clock fixed = Clock.fixed(Instant.parse("2026-12-26T08:00:00Z"), ZoneOffset.UTC);
+        ProviderCircuitBreaker geminiCb = new ProviderCircuitBreaker("gemini", "ask", 2, Duration.ofSeconds(30), fixed);
+        ProviderCircuitBreaker groqCb = new ProviderCircuitBreaker("groq", "ask", 2, Duration.ofSeconds(30), fixed);
+        FallbackAskService router = new FallbackAskService(gemini("gem-key"), groq("groq-key"), true, geminiCb, groqCb);
+
+        assertEquals("India is on 120/2 after 12.0 overs.", router.answer(snapshot, "Score?"));
+        assertEquals("India is on 120/2 after 12.0 overs.", router.answer(snapshot, "Overs?"));
+        assertEquals(ProviderCircuitBreaker.State.OPEN, geminiCb.getState());
+        assertEquals(2, geminiCalls.get());
+        assertEquals(2, groqCalls.get());
+
+        // 3rd call must skip Gemini and still send grounded match_facts to Groq
+        assertEquals("India is on 120/2 after 12.0 overs.", router.answer(snapshot, "Wickets?"));
+        assertEquals(2, geminiCalls.get());
+        assertEquals(3, groqCalls.get());
+        JsonNode req = objectMapper.readTree(capturedGroqReq.get());
+        JsonNode userPayload = objectMapper.readTree(req.path("contents").isArray() ? "{}" : req.path("messages").get(1).path("content").asString());
+        assertTrue(userPayload.has("match_facts"));
+        assertEquals(120, userPayload.path("match_facts").path("currentScore").path("totalRuns").asInt());
     }
 }

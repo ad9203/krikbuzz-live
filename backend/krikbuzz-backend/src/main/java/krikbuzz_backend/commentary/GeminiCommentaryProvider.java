@@ -1,7 +1,10 @@
 package krikbuzz_backend.commentary;
 
+import krikbuzz_backend.ai.AiHttpClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -46,10 +49,12 @@ public class GeminiCommentaryProvider implements CommentaryProvider {
     private final String thinkingLevel;
     private final int maxOutputTokens;
 
+    @Autowired
     public GeminiCommentaryProvider(
             ObjectMapper objectMapper,
+            @Qualifier(AiHttpClientConfig.GEMINI_HTTP_CLIENT) HttpClient httpClient,
             @Value("${app.commentary.gemini.api-key:${app.gemini.api-key:}}") String apiKey,
-            @Value("${app.commentary.gemini.model:${app.gemini.model:gemini-3.8-flash}}") String model,
+            @Value("${app.commentary.gemini.model:${app.gemini.model:gemini-3.5-flash-lite}}") String model,
             @Value("${app.commentary.gemini.base-url:${app.gemini.base-url:https://generativelanguage.googleapis.com/v1beta}}") String baseUrl,
             @Value("${app.commentary.timeout-ms:6000}") long timeoutMs,
             @Value("${app.commentary.gemini.thinking-level:LOW}") String thinkingLevel,
@@ -63,11 +68,22 @@ public class GeminiCommentaryProvider implements CommentaryProvider {
                 ? "LOW"
                 : thinkingLevel.trim().toUpperCase(Locale.ROOT);
         this.maxOutputTokens = Math.max(32, maxOutputTokens);
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(this.timeout)
-                .build();
+        this.httpClient = httpClient != null
+                ? httpClient
+                : HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.min(2000L, this.timeout.toMillis()))).build();
         log.info("Gemini commentary provider initialized (apiKeyConfigured={}, model={}, timeoutMs={}, thinkingLevel={}, maxOutputTokens={}).",
                 !this.apiKey.isEmpty(), this.model, this.timeout.toMillis(), this.thinkingLevel, this.maxOutputTokens);
+    }
+
+    public GeminiCommentaryProvider(
+            ObjectMapper objectMapper,
+            String apiKey,
+            String model,
+            String baseUrl,
+            long timeoutMs,
+            String thinkingLevel,
+            int maxOutputTokens) {
+        this(objectMapper, null, apiKey, model, baseUrl, timeoutMs, thinkingLevel, maxOutputTokens);
     }
 
     @Override

@@ -1,7 +1,10 @@
 package krikbuzz_backend.ask;
 
+import krikbuzz_backend.ai.AiHttpClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -52,13 +55,15 @@ public class GeminiAskProvider implements AskAnswerProvider {
     private final String thinkingLevel;
     private final int maxOutputTokens;
 
+    @Autowired
     public GeminiAskProvider(
             ObjectMapper objectMapper,
+            @Qualifier(AiHttpClientConfig.GEMINI_HTTP_CLIENT) HttpClient httpClient,
             @Value("${app.ask.gemini.api-key:${app.gemini.api-key:}}") String apiKey,
-            @Value("${app.ask.gemini.model:${app.gemini.model:gemini-3.8-flash}}") String model,
+            @Value("${app.ask.gemini.model:${app.gemini.model:gemini-3.5-flash-lite}}") String model,
             @Value("${app.ask.gemini.base-url:${app.gemini.base-url:https://generativelanguage.googleapis.com/v1beta}}") String baseUrl,
-            @Value("${app.ask.timeout-ms:8000}") long timeoutMs,
-            @Value("${app.ask.gemini.thinking-level:LOW}") String thinkingLevel,
+            @Value("${app.ask.timeout-ms:4000}") long timeoutMs,
+            @Value("${app.ask.gemini.thinking-level:MINIMAL}") String thinkingLevel,
             @Value("${app.ask.gemini.max-output-tokens:192}") int maxOutputTokens) {
         this.objectMapper = objectMapper;
         this.apiKey = apiKey != null ? apiKey.trim() : "";
@@ -66,14 +71,25 @@ public class GeminiAskProvider implements AskAnswerProvider {
         this.baseUrl = baseUrl != null ? baseUrl.trim().replaceAll("/+$", "") : "";
         this.timeout = Duration.ofMillis(Math.max(100L, timeoutMs));
         this.thinkingLevel = (thinkingLevel == null || thinkingLevel.isBlank())
-                ? "LOW"
+                ? "MINIMAL"
                 : thinkingLevel.trim().toUpperCase(Locale.ROOT);
         this.maxOutputTokens = Math.max(64, maxOutputTokens);
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(this.timeout)
-                .build();
+        this.httpClient = httpClient != null
+                ? httpClient
+                : HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.min(2000L, this.timeout.toMillis()))).build();
         log.info("Gemini Ask provider initialized (apiKeyConfigured={}, model={}, timeoutMs={}, thinkingLevel={}, maxOutputTokens={}).",
                 !this.apiKey.isEmpty(), this.model, this.timeout.toMillis(), this.thinkingLevel, this.maxOutputTokens);
+    }
+
+    public GeminiAskProvider(
+            ObjectMapper objectMapper,
+            String apiKey,
+            String model,
+            String baseUrl,
+            long timeoutMs,
+            String thinkingLevel,
+            int maxOutputTokens) {
+        this(objectMapper, null, apiKey, model, baseUrl, timeoutMs, thinkingLevel, maxOutputTokens);
     }
 
     @Override

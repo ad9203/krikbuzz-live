@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import krikbuzz_backend.entity.Match;
 import krikbuzz_backend.entity.Role;
 import krikbuzz_backend.entity.User;
+import krikbuzz_backend.moderation.FallbackChatModerationService;
 import krikbuzz_backend.repository.*;
 import krikbuzz_backend.security.JwtService;
 import krikbuzz_backend.service.ChatRateLimiter;
@@ -84,6 +85,9 @@ class ChatFallbackIntegrationTest {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private FallbackChatModerationService fallbackModerationService;
+
     private String fanToken;
 
     @BeforeAll
@@ -151,6 +155,7 @@ class ChatFallbackIntegrationTest {
     void setUp() {
         cleanDb();
         rateLimiter.reset();
+        fallbackModerationService.resetBreakers();
         geminiCalls.set(0);
         groqCalls.set(0);
         geminiStatus.set(200);
@@ -167,6 +172,7 @@ class ChatFallbackIntegrationTest {
     void tearDown() {
         cleanDb();
         rateLimiter.reset();
+        fallbackModerationService.resetBreakers();
     }
 
     private void cleanDb() {
@@ -228,7 +234,8 @@ class ChatFallbackIntegrationTest {
         assertEquals(2, groqCalls.get());
         assertEquals(2, chatMessageRepository.count());
 
-        // 5. Primary 503 + Groq 503 -> 503, fail closed, NOT persisted, zero retries
+        // 5. After 2 consecutive Gemini failures (steps 3 & 4), Gemini circuit is OPEN -> skips Gemini!
+        // Groq 503 -> 503, fail closed, NOT persisted, zero retries
         groqStatus.set(503);
         groqBody.set("{\"error\":{\"type\":\"service_unavailable\"}}");
         mockMvc.perform(post("/api/matches/demo/chat")
@@ -236,7 +243,7 @@ class ChatFallbackIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"text\":\"both down\"}"))
                 .andExpect(status().isServiceUnavailable());
-        assertEquals(5, geminiCalls.get());
+        assertEquals(4, geminiCalls.get());
         assertEquals(3, groqCalls.get());
         assertEquals(2, chatMessageRepository.count());
     }
