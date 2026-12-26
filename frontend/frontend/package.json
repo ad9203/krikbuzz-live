@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test src/utils/matchState.test.js src/utils/predictionState.test.js src/utils/authValidation.test.js src/utils/chatState.test.js src/utils/askState.test.js src/utils/adminState.test.js src/services/aiTimeouts.test.js src/services/adminService.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

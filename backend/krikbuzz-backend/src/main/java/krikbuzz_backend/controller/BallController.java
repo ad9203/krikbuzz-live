@@ -1,5 +1,6 @@
 package krikbuzz_backend.controller;
 
+import jakarta.validation.Valid;
 import krikbuzz_backend.dto.BallHistoryResponse;
 import krikbuzz_backend.dto.BallResponse;
 import krikbuzz_backend.dto.CreateBallRequest;
@@ -30,7 +31,7 @@ public class BallController {
     @PostMapping
     public BallResponse createBall(
             @PathVariable String matchId,
-            @RequestBody CreateBallRequest request) {
+            @Valid @RequestBody CreateBallRequest request) {
 
         return ballService.createBall(matchId, request);
     }

@@ -9,5 +9,8 @@ public record MatchResponse(
     Integer currentInnings,
     Integer totalRuns,
     Integer wickets,
-    Integer legalBalls
+    Integer legalBalls,
+    String overs,
+    double runRate,
+    Integer currentCycle
 ) {}

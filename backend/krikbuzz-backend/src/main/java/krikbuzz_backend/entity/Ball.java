@@ -2,6 +2,8 @@
 package krikbuzz_backend.entity;
 
 import jakarta.persistence.*;
+import krikbuzz_backend.config.PersistedTimestampConfig;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -11,6 +13,16 @@ import java.time.LocalDateTime;
         @UniqueConstraint(
             name = "uk_match_seq",
             columnNames = {"match_id", "seq"}
+        )
+    },
+    indexes = {
+        @Index(
+            name = "idx_balls_match_innings",
+            columnList = "match_id, innings"
+        ),
+        @Index(
+            name = "idx_balls_match_cycle_innings",
+            columnList = "match_id, cycle, innings"
         )
     }
 )
@@ -23,8 +35,20 @@ public class Ball {
     @Column(name = "match_id", nullable = false, length = 50)
     private String matchId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+        name = "match_id",
+        insertable = false,
+        updatable = false,
+        foreignKey = @ForeignKey(name = "fk_balls_match")
+    )
+    private Match match;
+
     @Column(nullable = false)
     private Long seq;
+
+    @Column(nullable = false, columnDefinition = "integer default 1")
+    private Integer cycle = 1;
 
     @Column(nullable = false)
     private Integer innings;
@@ -62,7 +86,7 @@ public class Ball {
     @PrePersist
     public void beforeSave() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = PersistedTimestampConfig.nowIst();
         }
     }
 
@@ -86,6 +110,14 @@ public class Ball {
 
     public void setSeq(Long seq) {
         this.seq = seq;
+    }
+
+    public Integer getCycle() {
+        return cycle != null ? cycle : 1;
+    }
+
+    public void setCycle(Integer cycle) {
+        this.cycle = cycle != null ? cycle : 1;
     }
 
     public Integer getInnings() {
