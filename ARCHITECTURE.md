@@ -142,7 +142,7 @@ All AI provider calls run **exclusively on the backend** via shared Java `HttpCl
 
 ---
 
-## API Endpoints & Access Control
+## 8. API Endpoints & Access Control
 
 **Authorization rules:**
 - **Public:** No JWT required.
@@ -183,7 +183,7 @@ All AI provider calls run **exclusively on the backend** via shared Java `HttpCl
 
 ---
 
-## 8. Deployment Topology
+## 9. Deployment Topology
 
 - **Backend (Railway):** Root `backend/krikbuzz-backend`, Java 21, `sh ./mvnw -B -DskipTests clean package`, `1` always-on replica, **TCP Proxy disabled**, graceful shutdown (`15s`), HikariCP `max-pool-size=8`.
 - **Frontend (Vercel):** Root `frontend/frontend`, Vite static build (`dist/`), SPA fallback rewrite in `vercel.json`, `VITE_API_BASE_URL` pointing to the Railway `/api` base (automatically derives `wss://.../ws`).
@@ -192,7 +192,7 @@ All AI provider calls run **exclusively on the backend** via shared Java `HttpCl
 
 ---
 
-## 9. Architectural Trade-Offs & Deferred Items
+## 10. Architectural Trade-Offs & Deferred Items
 
 | Trade-Off | Rationale | Future Evolution |
 | --- | --- | --- |
