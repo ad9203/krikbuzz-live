@@ -14,17 +14,6 @@ For deep technical details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Current deployment status:** The hosted environment runs on **Railway staging** (1 Railway replica, TCP Proxy disabled) connected to the **Neon PostgreSQL 18.7 staging branch** with Flyway `V1` (baseline) + `V2` (`VOID` prediction status) applied and Hibernate `ddl-auto=validate` enabled.
 
-## Feature Checklist
-
-- [x] **Live Scoreboard & T20 Match Lifecycle** — Real-time runs, wickets, overs, run rate, target chase tracker, innings transitions (20 overs / 10 wickets / target reached with extras), tie and win-margin calculation, durable cycle results, and automatic cycle rollover with a 5-second result hold.
-- [x] **Reconnect-Safe WebSocket Feed** — `/ws?matchId=demo&since=N` streams sequenced ball events with gap-free, duplicate-free replay, per-connection ordered writes, backpressure queues, and a global connection cap (close code `1013`).
-- [x] **Over Predictions & Leaderboard** — Authenticated `FAN` predictions (`0-5`, `6-10`, `11+`), atomic over locking, partial-over settlement on early innings end, `VOID` status for unplayed future overs, and live ranked leaderboard.
-- [x] **AI-Moderated Fan Chat** — Cycle-scoped live chat with per-user rolling rate limiting (`5 msg / 10s`), Gemini primary → Groq fallback moderation (fail-closed `503` on outage, `422` on abusive messages), and public history (max 50 messages, no internal user IDs).
-- [x] **AI Ball-by-Ball Commentary** — Asynchronous, non-blocking commentary pipeline (`type: "commentary"`) with idempotent DB claiming, Gemini primary → Groq fallback, quota throttling (`5s` min interval), and cycle-aware UI reset.
-- [x] **Ask the Match** — Stateless `FAN`-only Q&A grounded in live persisted match facts with per-user rate limiting (`5 Q / 60s`).
-- [x] **Admin Simulator Dashboard** — State-based `ADMIN`-only console (`status`, `start`, `stop` with inline confirmation, `step` when paused, 5-second visibility-scoped polling, strict `401`/`403` handling).
-- [x] **Reliability & Security Hardening** — Graceful shutdown (`15s`), safe error responses (`stacktrace=never`), HikariCP tuning, Flyway-managed schema (`V1` + `V2`), HS256 JWT with live DB role verification, and shared AI HTTP clients with circuit breakers.
-
 ## Evaluator Access
 
 The live application supports three access levels:
@@ -45,6 +34,18 @@ The live application supports three access levels:
 2. Observe the live scoreboard without signing in.
 3. Sign in as FAN to test predictions, chat and Ask the Match.
 4. Sign in as ADMIN to test simulator Start, Stop and Step controls.
+
+
+## Feature Checklist
+
+- [x] **Live Scoreboard & T20 Match Lifecycle** — Real-time runs, wickets, overs, run rate, target chase tracker, innings transitions (20 overs / 10 wickets / target reached with extras), tie and win-margin calculation, durable cycle results, and automatic cycle rollover with a 5-second result hold.
+- [x] **Reconnect-Safe WebSocket Feed** — `/ws?matchId=demo&since=N` streams sequenced ball events with gap-free, duplicate-free replay, per-connection ordered writes, backpressure queues, and a global connection cap (close code `1013`).
+- [x] **Over Predictions & Leaderboard** — Authenticated `FAN` predictions (`0-5`, `6-10`, `11+`), atomic over locking, partial-over settlement on early innings end, `VOID` status for unplayed future overs, and live ranked leaderboard.
+- [x] **AI-Moderated Fan Chat** — Cycle-scoped live chat with per-user rolling rate limiting (`5 msg / 10s`), Gemini primary → Groq fallback moderation (fail-closed `503` on outage, `422` on abusive messages), and public history (max 50 messages, no internal user IDs).
+- [x] **AI Ball-by-Ball Commentary** — Asynchronous, non-blocking commentary pipeline (`type: "commentary"`) with idempotent DB claiming, Gemini primary → Groq fallback, quota throttling (`5s` min interval), and cycle-aware UI reset.
+- [x] **Ask the Match** — Stateless `FAN`-only Q&A grounded in live persisted match facts with per-user rate limiting (`5 Q / 60s`).
+- [x] **Admin Simulator Dashboard** — State-based `ADMIN`-only console (`status`, `start`, `stop` with inline confirmation, `step` when paused, 5-second visibility-scoped polling, strict `401`/`403` handling).
+- [x] **Reliability & Security Hardening** — Graceful shutdown (`15s`), safe error responses (`stacktrace=never`), HikariCP tuning, Flyway-managed schema (`V1` + `V2`), HS256 JWT with live DB role verification, and shared AI HTTP clients with circuit breakers.
 
 
 ## Technology Stack
