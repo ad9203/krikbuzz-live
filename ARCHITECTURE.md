@@ -142,6 +142,47 @@ All AI provider calls run **exclusively on the backend** via shared Java `HttpCl
 
 ---
 
+## API Endpoints & Access Control
+
+**Authorization rules:**
+- **Public:** No JWT required.
+- **Authenticated (FAN & ADMIN):** Any valid JWT (`GET /api/auth/me`).
+- **FAN only:** Enforced with `hasRole('FAN')`. Anonymous → `401`, `ADMIN` → `403`.
+- **ADMIN only:** Enforced with `hasRole('ADMIN')`. Anonymous → `401`, `FAN` → `403`.
+- Roles do **not** inherit — `ADMIN` cannot call `FAN`-only routes and vice versa.
+
+### REST Endpoints (19 total)
+
+| Domain | Method | Path | Access | Status | Notes / Rate Limits |
+| --- | --- | --- | --- | --- | --- |
+| **Health** | `GET` | `/api/health` | Public | `200` | Liveness probe (`{"status":"ok"}`), no DB dependency |
+| **Health** | `GET` | `/api/health/ready` | Public | `200` / `503` | Readiness probe (`SELECT 1`, `2s` query timeout) |
+| **Auth** | `POST` | `/api/auth/signup` | Public | `201` | Creates `FAN` account (ignores client `role`); `20 / 60s` per `remoteAddr` |
+| **Auth** | `POST` | `/api/auth/login` | Public | `200` | Returns HS256 JWT + user; `20 / 60s` per `remoteAddr` |
+| **Auth** | `GET` | `/api/auth/me` | **FAN & ADMIN** | `200` | Returns current authenticated user profile from JWT-loaded DB principal |
+| **Matches** | `GET` | `/api/matches` | Public | `200` | Lists all matches and live scoreboard state |
+| **Matches** | `GET` | `/api/matches/{matchId}/results?limit=20` | Public | `200` | Durable completed cycle results (default `limit=20`) |
+| **Matches** | `POST` | `/api/matches/{matchId}/simulate` | **ADMIN** | `200` | Simulator control body `{"action":"status\|start\|stop\|step"}` (default `status`) |
+| **Balls** | `GET` | `/api/matches/{matchId}/balls?since=0` | Public | `200` | Ball history after sequence `since` (default `0`) |
+| **Balls** | `POST` | `/api/matches/{matchId}/balls` | **ADMIN** | `200` | Manually persists a delivery event (protected in `SecurityConfig`) |
+| **Predictions** | `GET` | `/api/matches/{matchId}/leaderboard` | Public | `200` | Live ranked prediction leaderboard |
+| **Predictions** | `POST` | `/api/matches/{matchId}/predictions` | **FAN** | `201` | Submits over prediction (`0-5`, `6-10`, `11+`) |
+| **Predictions** | `GET` | `/api/matches/{matchId}/predictions/me` | **FAN** | `200` | Current fan's personal prediction history (`PENDING`, `SETTLED`, `VOID`) |
+| **Fan Chat** | `GET` | `/api/matches/{matchId}/chat` | Public | `200` | Recent cycle-scoped chat messages (max 50, no internal user IDs) |
+| **Fan Chat** | `POST` | `/api/matches/{matchId}/chat` | **FAN** | `201` | `5 msg / 10s` per user; AI moderated (`422` rejected, `503` fail-closed outage) |
+| **Ask AI** | `POST` | `/api/matches/{matchId}/ask` | **FAN** | `200` | Stateless match Q&A grounded in persisted facts; `5 Q / 60s` per user; `503` on outage |
+| **Admin Users** | `GET` | `/api/admin/users` | **ADMIN** | `200` | Lists all user accounts |
+| **Admin Users** | `POST` | `/api/admin/users/{userId}/promote` | **ADMIN** | `200` | Promotes user to `ADMIN` (recorded in `role_change_audits`) |
+| **Admin Users** | `POST` | `/api/admin/users/{userId}/demote` | **ADMIN** | `200` | Demotes user to `FAN` (recorded in `role_change_audits`) |
+
+### WebSocket Endpoint (1 total)
+
+| Protocol | Path | Access | Notes |
+| --- | --- | --- | --- |
+| `ws://` / `wss://` | `/ws?matchId={matchId}&since={seq}` | Public | Origin-restricted via `FRONTEND_ORIGIN`; gap-free replay after `since`; max `200` connections (excess rejected with close code `1013`) |
+
+---
+
 ## 8. Deployment Topology
 
 - **Backend (Railway):** Root `backend/krikbuzz-backend`, Java 21, `sh ./mvnw -B -DskipTests clean package`, `1` always-on replica, **TCP Proxy disabled**, graceful shutdown (`15s`), HikariCP `max-pool-size=8`.
