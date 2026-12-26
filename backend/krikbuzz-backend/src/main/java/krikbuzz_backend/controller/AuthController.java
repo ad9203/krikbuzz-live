@@ -48,7 +48,14 @@ public class AuthController {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return authService.getUserProfile(principal.id());
+        // JwtAuthenticationFilter already loads the live User row from DB on every request;
+        // construct UserResponse directly to avoid a duplicate users.findById query/transaction.
+        return new UserResponse(
+                principal.id(),
+                principal.email(),
+                principal.name(),
+                principal.role().name()
+        );
     }
 
     private void enforceRateLimit(String action, HttpServletRequest request) {

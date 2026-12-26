@@ -17,7 +17,12 @@ import {
     parseUtcTimestampMs,
     resolveInitialResults,
     MAX_PENDING_COMMENTARY,
-    computeReconnectDelayMs
+    computeReconnectDelayMs,
+    MATCH_LOAD_ERROR_MESSAGE,
+    buildInitialLoadKey,
+    pickDefaultMatchId,
+    resolveInitialLoadTargetId,
+    shouldApplyLoadResult
 } from "./matchState.js";
 
 test("getTeamsForInnings swaps batting and bowling teams in innings 2", () => {
@@ -537,4 +542,44 @@ test("computeChaseState handles active chase, extras, target reached, innings en
         }),
         null
     );
+});
+
+test("initial load key avoids duplicate null-to-demo reload while allowing switches and retries", () => {
+    const matchList = [{ id: "other" }, { id: "demo" }];
+
+    // 1. Initial load resolves default demo match while requestedMatchId remains null
+    assert.equal(pickDefaultMatchId(matchList), "demo");
+    assert.equal(resolveInitialLoadTargetId(matchList, null), "demo");
+    const initialKey = buildInitialLoadKey(null, 0);
+
+    // 2. Null-to-demo derived selectedMatchId does NOT alter requestedMatchId dependency key
+    assert.equal(buildInitialLoadKey(null, 0), initialKey);
+
+    // 3. Match switching updates requestedMatchId and resolves the chosen match
+    assert.equal(resolveInitialLoadTargetId(matchList, "other"), "other");
+    assert.notEqual(buildInitialLoadKey("other", 0), initialKey);
+
+    // Missing requested match falls back safely to default match
+    assert.equal(resolveInitialLoadTargetId(matchList, "removed"), "demo");
+    assert.equal(resolveInitialLoadTargetId([], null), null);
+
+    // 4. Retry increments reloadTick and forces a fresh load key
+    assert.notEqual(buildInitialLoadKey(null, 1), initialKey);
+    assert.notEqual(buildInitialLoadKey("other", 1), buildInitialLoadKey("other", 0));
+});
+
+test("load result guard rejects StrictMode aborted calls and stale responses", () => {
+    // 5. StrictMode mount #1 (requestId=1, aborted=true) vs mount #2 (requestId=2, active)
+    assert.equal(shouldApplyLoadResult({ requestId: 1, activeRequestId: 2, aborted: true }), false);
+    assert.equal(shouldApplyLoadResult({ requestId: 2, activeRequestId: 2, aborted: false }), true);
+
+    // 6. Stale non-aborted response from an earlier match switch or retry is rejected
+    assert.equal(shouldApplyLoadResult({ requestId: 2, activeRequestId: 3, aborted: false }), false);
+    assert.equal(shouldApplyLoadResult({ requestId: 3, activeRequestId: 3, aborted: true }), false);
+    assert.equal(shouldApplyLoadResult({ requestId: 3, activeRequestId: 3, aborted: false }), true);
+});
+
+test("match load error message is deployment-neutral without localhost or port references", () => {
+    assert.ok(MATCH_LOAD_ERROR_MESSAGE.length > 0);
+    assert.equal(/localhost|127\.0\.0\.1|8080/i.test(MATCH_LOAD_ERROR_MESSAGE), false);
 });

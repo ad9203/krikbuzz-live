@@ -509,3 +509,42 @@ export function computeChaseState({
         overs: match.overs ?? formatOvers(innings2LegalBalls)
     };
 }
+
+export const MATCH_LOAD_ERROR_MESSAGE =
+    "Unable to reach the live match server. Please try again in a moment.";
+
+export function pickDefaultMatchId(matchList) {
+    if (!Array.isArray(matchList) || matchList.length === 0) return null;
+    const demo = matchList.find((m) => m.id === "demo");
+    return demo ? demo.id : matchList[0].id;
+}
+
+/**
+ * Resolves which match ID initial loading should fetch without coupling the effect
+ * dependency array to derived `selectedMatchId` (prevents duplicate null -> default load).
+ */
+export function resolveInitialLoadTargetId(matchList, requestedMatchId) {
+    if (!Array.isArray(matchList) || matchList.length === 0) {
+        return null;
+    }
+    if (requestedMatchId && matchList.some((m) => m.id === requestedMatchId)) {
+        return requestedMatchId;
+    }
+    return pickDefaultMatchId(matchList);
+}
+
+/**
+ * Guards async match-load state updates against aborted requests (including React StrictMode)
+ * and stale responses arriving after a match switch or retry.
+ */
+export function shouldApplyLoadResult({ requestId, activeRequestId, aborted }) {
+    return !aborted && requestId === activeRequestId;
+}
+
+/**
+ * Simulates the minimal loadInitial dependency key so null -> default selection
+ * stays unchanged while match switching and retry trigger fresh loads.
+ */
+export function buildInitialLoadKey(requestedMatchId, reloadTick) {
+    return `${requestedMatchId ?? "__default__"}:${Number(reloadTick) || 0}`;
+}

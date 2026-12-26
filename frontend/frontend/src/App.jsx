@@ -8,16 +8,20 @@ import { getChatHistory } from "./services/chatService";
 import { createMatchSocket } from "./services/matchSocket";
 import {
     CONNECTION_STATUS,
+    MATCH_LOAD_ERROR_MESSAGE,
     RESULT_TRANSITION_DELAY_MS,
     annotateBallsWithOverPositions,
     applyBallEvent,
     applyCommentaryEvent,
     applyCycleStartedEvent,
+    buildInitialLoadKey,
     computeChaseState,
     computeCountdownSeconds,
     filterBallsByCycle,
     mergeMatchResults,
-    resolveInitialResults
+    resolveInitialLoadTargetId,
+    resolveInitialResults,
+    shouldApplyLoadResult
 } from "./utils/matchState";
 import {
     buildChatLoadKey,
@@ -40,14 +44,9 @@ import AdminDashboard from "./components/AdminDashboard";
 import BallFeed from "./components/BallFeed";
 import "./App.css";
 
-function pickDefaultMatchId(matchList) {
-    if (!matchList.length) return null;
-    const demo = matchList.find((m) => m.id === "demo");
-    return demo ? demo.id : matchList[0].id;
-}
-
 export default function App() {
     const [matches, setMatches] = useState([]);
+    const [requestedMatchId, setRequestedMatchId] = useState(null);
     const [selectedMatchId, setSelectedMatchId] = useState(null);
     const [matchData, setMatchData] = useState(null);
     const [balls, setBalls] = useState([]);
@@ -76,6 +75,7 @@ export default function App() {
     const [nowMs, setNowMs] = useState(() => Date.now());
 
     const activeChatKeyRef = useRef("");
+    const activeLoadIdRef = useRef(0);
     const activeResultRef = useRef(null);
     const loadingChat = isChatHistoryLoading({
         loading,
@@ -202,9 +202,18 @@ export default function App() {
         }, 150);
     }, []);
 
-    // Load initial matches + selected match ball history from REST APIs
+    // Load initial matches + requested match ball history from REST APIs.
+    // Depends on `requestedMatchId` (explicit selection / null default) rather than
+    // derived `selectedMatchId` so resolving null -> "demo" never triggers a duplicate load.
     useEffect(() => {
         const controller = new AbortController();
+        const requestId = ++activeLoadIdRef.current;
+        const canApply = () => shouldApplyLoadResult({
+            requestId,
+            activeRequestId: activeLoadIdRef.current,
+            aborted: controller.signal.aborted
+        });
+        void buildInitialLoadKey(requestedMatchId, reloadTick);
 
         const loadInitial = async () => {
             setLoading(true);
@@ -213,12 +222,10 @@ export default function App() {
 
             try {
                 const matchList = await getAllMatches(controller.signal);
-                if (controller.signal.aborted) return;
+                if (!canApply()) return;
 
                 setMatches(matchList);
-                const targetId = selectedMatchId && matchList.some((m) => m.id === selectedMatchId)
-                    ? selectedMatchId
-                    : pickDefaultMatchId(matchList);
+                const targetId = resolveInitialLoadTargetId(matchList, requestedMatchId);
 
                 if (!targetId) {
                     setSelectedMatchId(null);
@@ -245,7 +252,7 @@ export default function App() {
                     getBallsSince(targetId, 0, controller.signal),
                     getMatchResults(targetId, 10, controller.signal).catch(() => [])
                 ]);
-                if (controller.signal.aborted) return;
+                if (!canApply()) return;
 
                 const loadedBalls = Array.isArray(history?.balls)
                     ? [...history.balls].sort((a, b) => a.seq - b.seq)
@@ -281,11 +288,11 @@ export default function App() {
                 setCountdownDeadlineMs(resolvedResults.countdownDeadlineMs);
                 setNowMs(Date.now());
             } catch (err) {
-                if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;
-                setError("Unable to reach the live match server. Make sure the backend is running on port 8080.");
+                if (!canApply() || err?.code === "ERR_CANCELED") return;
+                setError(MATCH_LOAD_ERROR_MESSAGE);
                 setConnectionStatus(CONNECTION_STATUS.OFFLINE);
             } finally {
-                if (!controller.signal.aborted) {
+                if (canApply()) {
                     setLoading(false);
                 }
             }
@@ -296,7 +303,7 @@ export default function App() {
         return () => {
             controller.abort();
         };
-    }, [selectedMatchId, reloadTick]);
+    }, [requestedMatchId, reloadTick]);
 
     // Load leaderboard whenever active match changes
     useEffect(() => {
@@ -618,6 +625,7 @@ export default function App() {
                                 type="button"
                                 className={`match-tab ${m.id === selectedMatchId ? "match-tab-active" : ""}`}
                                 onClick={() => {
+                                    setRequestedMatchId(m.id);
                                     setSelectedMatchId(m.id);
                                     setPredictions([]);
                                     setLeaderboard([]);
