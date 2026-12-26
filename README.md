@@ -37,8 +37,8 @@ The live application supports three access levels:
 
 | Role | Email | Password |
 |---|---|---|
-| FAN | [bigfan@krikbuzz.com] | [Krikbuzz@2026] |
-| ADMIN | [admin@krikbuzz.com] | [@krikbuzz123] |
+| FAN | bigfan@krikbuzz.com | Krikbuzz@2026 |
+| ADMIN | admin@krikbuzz.com | @krikbuzz123 |
 
 **Evaluation instructions:**
 1. Open the live application.
