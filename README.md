@@ -122,5 +122,5 @@ Detailed settings live in [docs/railway-deployment.md](docs/railway-deployment.m
 
 ## Known Deployment Blockers
 1. **Railway trusted-proxy IP verification:** Verify Railway's actual proxy subnet and forwarding header(s) on staging before configuring `server.forward-headers-strategy=native` + `server.tomcat.remoteip.internal-proxies`. Until configured, all visitors behind Railway's proxy share a single auth rate-limit bucket.
-2. **Neon schema & timestamp audit:** Run read-only `docs/phase-1-neon-schema-audit.sql` against Neon to verify column types/nullability and existing timestamp semantics before activating Flyway and switching `ddl-auto=update` → `validate`.
+2. **One-time Neon Flyway baseline & PG 18.7 validation:** Flyway (`V1__baseline_schema.sql` + `V2__allow_void_prediction_status.sql`) is configured with `ddl-auto=validate` and `baseline-on-migrate=false`. Before deploying against the existing populated Neon database, rehearse a one-time baseline at version `1` + `V2` on a Neon staging branch (see [docs/flyway-migration-readiness.md](docs/flyway-migration-readiness.md)).
 3. **Public load test:** Re-run the 50-client `wss://` latency test against the deployed Railway URL after launch.

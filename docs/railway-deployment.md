@@ -4,7 +4,7 @@
 - **Backend:** Railway, **exactly 1 always-on instance** (Java 21, Spring Boot `4.2.1`).
   - The demo simulator (`DemoSimulatorService`), WebSocket fan-out hub (`BallWebSocketHub`), and rate limiters (`AuthRateLimiter`, `ChatRateLimiter`, `AskRateLimiter`) store state in memory — do **not** scale horizontally above 1 replica without external coordination.
 - **Frontend:** Vercel static build (`frontend/frontend`, Vite + React).
-- **Database:** Existing Neon PostgreSQL (keep `ddl-auto=update` until Flyway cutover is verified on a staging Neon branch).
+- **Database:** Existing Neon PostgreSQL (Flyway owns schema evolution via `V1__baseline_schema.sql` and `V2__allow_void_prediction_status.sql`; `spring.jpa.hibernate.ddl-auto=validate`; `spring.flyway.baseline-on-migrate=false`). Existing populated Neon requires a separate approved one-time baseline at version `1` before deploying with Flyway enabled.
 
 ## Railway Service Settings (Backend)
 - **Root Directory:** `backend/krikbuzz-backend`
@@ -82,7 +82,14 @@
 - Ball persistence, scoreboard updates, and WebSocket ball delivery never wait for AI commentary.
 - Chat moderation remains fail-closed (`503` if both Gemini and Groq fail); Ask returns `503` when providers are unavailable.
 
-## Timestamp Convention & Future UTC Migration (Blocker Before Flyway / Schema Changes)
+## Flyway Schema Ownership & Baseline Cutover Gate
+- Flyway dependencies (`spring-boot-starter-flyway:4.2.1` and `flyway-database-postgresql:12.11.0`, BOM-managed) manage schema changes from `classpath:db/migration`:
+  - `V1__baseline_schema.sql`: Verified Neon baseline (8 tables, 92 columns, 26 indexes, 9 FKs, 8 CHECKs; preserves `timestamp without time zone` in IST and original `PENDING`/`SETTLED` constraint).
+  - `V2__allow_void_prediction_status.sql`: Drops `predictions_status_check` (fails loudly if absent) and re-adds it allowing `PENDING`, `SETTLED`, and `VOID`.
+- `spring.jpa.hibernate.ddl-auto=validate` and `spring.flyway.baseline-on-migrate=false` are set by default. **Do not** permanently enable `baseline-on-migrate=true` in production.
+- **Required separate approval before first production Neon boot:** Baseline the existing populated Neon DB at version `1` (after taking a snapshot and verifying on a staging branch), then apply `V2`. See [docs/flyway-migration-readiness.md](flyway-migration-readiness.md).
+
+## Timestamp Convention & Future UTC Migration (Separate Approved Phase)
 - **Current persisted timestamp convention (`LocalDateTime` / PostgreSQL `timestamp without time zone`):** **IST (`Asia/Kolkata`, UTC+05:30)** wall-clock time via the explicit Spring `persistedTimestampClock` bean (`PersistedTimestampConfig`). This preserves consistency with existing local/Neon historical rows.
 - **Current runtime/security timestamp convention (`Instant`):** **UTC** (`Clock.systemUTC()` / `Instant.now()`), used for JWTs, rate limiters, error payloads, `PredictionUpdateMessage.timestamp`, and simulator tick/transition telemetry (`lastTickAt`, `nextCycleAt`). The API therefore currently exposes **both** formats (offset-less IST strings for persisted entities, trailing-`Z` UTC strings for runtime `Instant` fields).
 - **Why `spring.jackson.time-zone=UTC` does not change `LocalDateTime`:** It affects timezone-aware serialization/deserialization only; it does **not** change `LocalDateTime.now()`, JDBC writes, or offset-less `LocalDateTime` JSON output.
